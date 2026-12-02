@@ -113,6 +113,13 @@ func (n *NKeyAuthenticator) validateNKey(publicKey string) error {
 func (n *NKeyAuthenticator) TryAuthenticate(ctx context.Context, rc *natsjwt.AuthorizationRequestClaims) (config.UserProfile, error) {
 	meter := metrics.GetMeter(n.serviceName)
 
+	// TryAuthenticate is the path the service uses for every NKey request, so
+	// the attempts counter must be recorded here, not only in Authenticate.
+	if counter, err := meter.Int64Counter("auth_nkey_attempts_total",
+		metric.WithDescription("Total NKey authentication attempts")); err == nil {
+		counter.Add(ctx, 1, metric.WithAttributes(attribute.String("method", "nkey")))
+	}
+
 	// Get the user NKey from the connect options
 	userNKey := rc.ConnectOptions.Nkey
 	if userNKey == "" {

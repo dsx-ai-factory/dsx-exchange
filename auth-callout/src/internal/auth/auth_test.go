@@ -13,6 +13,9 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -1126,4 +1129,38 @@ func createClientCert(t *testing.T, commonName string, caPEM []byte, caKey *rsa.
 	require.NoError(t, err)
 
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+func TestNKeyTryAuthenticateRecordsAttempts(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	previous := otel.GetMeterProvider()
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	t.Cleanup(func() { otel.SetMeterProvider(previous) })
+
+	permFile := createTestPermissionsFile(t)
+	defer os.Remove(permFile)
+
+	pm, err := config.NewPermissionsManager(permFile, testLogger())
+	require.NoError(t, err)
+	defer pm.Close()
+
+	authenticator := NewNKeyAuthenticator(pm, testLogger(), testServiceName)
+
+	kp, err := nkeys.CreateUser()
+	require.NoError(t, err)
+	publicKey, err := kp.PublicKey()
+	require.NoError(t, err)
+
+	for range 2 {
+		rc := &jwt.AuthorizationRequestClaims{}
+		rc.ConnectOptions.Nkey = publicKey
+		rc.ConnectOptions.SignedNonce = "AAAA"
+		_, err = authenticator.TryAuthenticate(context.Background(), rc)
+		require.Error(t, err)
+	}
+
+	var collected metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &collected))
+	assert.Equal(t, map[string]int64{"": 2}, counterTotals(t, collected, "auth_nkey_attempts_total"))
+	assert.Equal(t, map[string]int64{"user_not_found": 2}, counterTotals(t, collected, "auth_nkey_failures_total"))
 }
