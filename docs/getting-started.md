@@ -32,7 +32,7 @@ The rest of this page covers the production deployment path.
 Version-pinned where there is a known compatibility break; see [Pre-Deployment](pre-deployment.md) for details.
 
 - Kubernetes 1.27+ — Gateway API CRDs require this minimum
-- Helm 4.0+ — Helm 3 is not supported
+- Helm 3.x or 4.x — Helm 4 is required only for the `local/` evaluation stack (it uses `--force`)
 - Envoy Gateway 1.5+ or compatible Gateway API controller — TCPRoute/TLSRoute `v1alpha2` APIs
 - MetalLB 0.13+ or cloud LoadBalancer — CRD-based config (`IPAddressPool`)
 - cert-manager

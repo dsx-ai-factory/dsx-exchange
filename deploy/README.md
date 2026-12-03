@@ -463,7 +463,7 @@ External access via Envoy Gateway TCPRoutes/TLSRoutes:
 | `nats:7422` | 7422 | Leaf nodes |
 | `nats:1883` | 1883 | MQTT 3.1.1 |
 | `nats-mtls:1883` | 1883 | MQTT listener used by the mTLS gateway |
-| `surveyor:7777` | 7777 | Prometheus metrics |
+| `<release>-surveyor:7777` | 7777 | Prometheus metrics (name is prefixed with the Helm release name when the release does not match `surveyor`) |
 | `auth-callout-metrics:9090` | 9090 | Auth-callout Prometheus metrics |
 
 ## Monitoring
@@ -519,7 +519,7 @@ Surveyor is configured via the `surveyor` section in values:
 surveyor:
   config:
     servers: "nats://nats:4222"   # NATS connection URL
-    expectedServers: 3            # Expected cluster size
+    expectedServers: 4            # 3 main + 1 nats-mtls; use 3 if mTLS is disabled
     accounts: true                # Enable account metrics
     jsz: all                      # JetStream metrics (streams, consumers)
     nkey:                         # NKey authentication to SYS account

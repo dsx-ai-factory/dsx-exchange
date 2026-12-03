@@ -12,7 +12,7 @@ NATS Surveyor exports Prometheus metrics from the NATS cluster. Configure via th
 surveyor:
   config:
     servers: "nats://nats:4222"
-    expectedServers: 3
+    expectedServers: 4
     accounts: true
     jsz: all
     nkey:
@@ -72,7 +72,7 @@ Auth-callout exposes Prometheus metrics at `:9090/metrics`:
 
 | Endpoint | Port | Purpose |
 |----------|------|---------|
-| `/healthz` | 8080 | Auth-callout liveness/readiness |
+| `/healthz` | 8000 | Auth-callout liveness/readiness |
 | `/metrics` | 9090 | Auth-callout Prometheus metrics |
 | `/metrics` | 7777 | Surveyor Prometheus metrics |
 
@@ -87,7 +87,7 @@ Kubernetes service names and ports within the `dsx` namespace:
 | `nats:1883` | 1883 | MQTT 3.1.1 |
 | `nats-mtls:4222` | 4222 | mTLS NATS clients |
 | `nats-mtls:1883` | 1883 | mTLS MQTT 3.1.1 |
-| `surveyor:7777` | 7777 | Prometheus metrics |
+| `<release>-surveyor:7777` | 7777 | Prometheus metrics (name is prefixed with the Helm release name) |
 
 ## Configuration Reference
 

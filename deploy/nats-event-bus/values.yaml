@@ -591,7 +591,10 @@ surveyor:
       memory: 128Mi
   config:
     servers: *natsInternalUrl
-    expectedServers: *natsClusterReplicas
+    # Servers the SYS account reports: the main cluster (natsClusterReplicas)
+    # plus the nats-mtls cluster (1 replica) federated over its SYS leaf.
+    # Set to 3 when global.eventBus.mtls.enabled is false.
+    expectedServers: 4
     accounts: true
     # JetStream metrics via /jsz API (streams, consumers, storage)
     jsz: all
