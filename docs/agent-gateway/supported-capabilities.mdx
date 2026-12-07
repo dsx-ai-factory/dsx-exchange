@@ -62,6 +62,17 @@ Multiplexed resource identifiers include the target before the resource URI. For
 
 The bridge adds `dsx_bridge_list_shards` to its tool catalog. Clients use this tool to find reachable shard IDs before a bridged tool call, prompt request, or prompt completion.
 
+For each leaf tool, the bridge adds `shard_id` to the `properties` and `required` members of the tool `inputSchema`. The bridge keeps the other tool members and JSON Schema keywords from the leaf catalog.
+
+The bridge omits a leaf tool from its tool catalog in the following cases:
+
+- The tool name is `dsx_bridge_list_shards`.
+- The tool `inputSchema` already defines a `shard_id` property.
+- The tool entry is not a JSON object or does not have a string `name`.
+- The tool `inputSchema`, `properties`, or `required` member has an incorrect JSON type.
+
+The other tools from the leaf catalog remain in the response.
+
 ## Authentication and Tenant Isolation
 
 The supported authentication and isolation profile includes the following controls:
