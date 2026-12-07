@@ -239,11 +239,14 @@ func TestHubToolsListOmitsLeafToolsThatConflictWithShardRouting(t *testing.T) {
 	}
 }
 
-func TestHubToolsListOmitsLeafToolsWithInvalidSchemaTypes(t *testing.T) {
+func TestHubToolsListOmitsMalformedLeafToolEntries(t *testing.T) {
 	bus := newStaticNATSRequester(t, map[string]fakeNATSResponse{
 		shardbus.ListSubject(testSubjectPrefix): {
 			data: rawListToolsRPCResponse(`{"tools":[
 				1,
+				{"inputSchema":{"type":"object"}},
+				{"name":null,"inputSchema":{"type":"object"}},
+				{"name":7,"inputSchema":{"type":"object"}},
 				{"name":"string-schema","inputSchema":"object"},
 				{"name":"array-properties","inputSchema":{"type":"object","properties":[]}},
 				{"name":"string-required","inputSchema":{"type":"object","required":"rack"}},

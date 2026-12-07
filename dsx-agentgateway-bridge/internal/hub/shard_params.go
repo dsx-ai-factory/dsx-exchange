@@ -122,12 +122,17 @@ func toolWithShardID(raw json.RawMessage) (json.RawMessage, error) {
 	if tool == nil {
 		return nil, errors.New("tool must be a JSON object")
 	}
-	var name string
-	if err := decodeOptional(tool["name"], &name); err != nil {
-		return nil, err
+	// A pointer separates JSON null from a string. A missing name makes
+	// json.Unmarshal fail because the raw value is empty.
+	var name *string
+	if err := json.Unmarshal(tool["name"], &name); err != nil {
+		return nil, fmt.Errorf("invalid tool name: %w", err)
 	}
-	if name == BridgeListShardsToolName {
-		return nil, fmt.Errorf("tool name %q is reserved by the hub", name)
+	if name == nil {
+		return nil, errors.New("tool name must be a string")
+	}
+	if *name == BridgeListShardsToolName {
+		return nil, fmt.Errorf("tool name %q is reserved by the hub", *name)
 	}
 	schema, err := inputSchemaWithShardID(tool["inputSchema"])
 	if err != nil {
