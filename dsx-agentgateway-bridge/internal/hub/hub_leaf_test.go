@@ -239,6 +239,25 @@ func TestHubToolsListOmitsLeafToolsThatConflictWithShardRouting(t *testing.T) {
 	}
 }
 
+func TestHubToolsListOmitsLeafToolsWithInvalidSchemaTypes(t *testing.T) {
+	bus := newStaticNATSRequester(t, map[string]fakeNATSResponse{
+		shardbus.ListSubject(testSubjectPrefix): {
+			data: rawListToolsRPCResponse(`{"tools":[
+				1,
+				{"name":"string-schema","inputSchema":"object"},
+				{"name":"array-properties","inputSchema":{"type":"object","properties":[]}},
+				{"name":"string-required","inputSchema":{"type":"object","required":"rack"}},
+				{"name":"remote-tool","inputSchema":{"type":"object"}}
+			]}`),
+		},
+	})
+
+	resp := postHubRPC(t, testHub(bus), `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":"next-page"}}`)
+	if names := toolNames(decodeListedTools(t, resp).Tools); !slices.Equal(names, []string{"remote-tool"}) {
+		t.Fatalf("tools/list names = %v, want only remote tool", names)
+	}
+}
+
 func TestHubToolsListReturnsLeafNextCursor(t *testing.T) {
 	bus := newStaticNATSRequester(t, map[string]fakeNATSResponse{
 		shardbus.ListSubject(testSubjectPrefix): {
