@@ -323,6 +323,61 @@ func TestHubToolsListPreservesLeafSchemaKeywords(t *testing.T) {
 	assertJSONEqual(t, "outputSchema", tool["outputSchema"], leafOutputSchema)
 }
 
+func TestHubToolsListSetsObjectTypeWhenLeafSchemaTypeIsMissingOrNull(t *testing.T) {
+	bus := newStaticNATSRequester(t, map[string]fakeNATSResponse{
+		shardbus.ListSubject(testSubjectPrefix): {
+			data: rawListToolsRPCResponse(`{"tools":[
+				{"name":"missing-schema"},
+				{"name":"null-schema","inputSchema":null},
+				{"name":"missing-type","inputSchema":{}},
+				{"name":"null-members","inputSchema":{"type":null,"properties":null,"required":null}}
+			]}`),
+		},
+	})
+	// A null schema member counts as a missing member. The hub adds the
+	// routing argument and sets the object type in each case.
+	const wantInputSchema = `{
+		"type": "object",
+		"properties": {
+			"shard_id": {"type": "string", "description": "DSX shard id from dsx_bridge_list_shards."}
+		},
+		"required": ["shard_id"]
+	}`
+
+	resp := postHubRPC(t, testHub(bus), `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":"next-page"}}`)
+	for _, name := range []string{"missing-schema", "null-schema", "missing-type", "null-members"} {
+		assertJSONEqual(t, name+" inputSchema", findRawTool(t, resp, name)["inputSchema"], wantInputSchema)
+	}
+}
+
+func TestHubToolsListPreservesLeafToolAndResultMembers(t *testing.T) {
+	bus := newStaticNATSRequester(t, map[string]fakeNATSResponse{
+		shardbus.ListSubject(testSubjectPrefix): {
+			data: rawListToolsRPCResponse(`{
+				"tools":[{
+					"name": "remote-tool",
+					"title": "Remote tool",
+					"annotations": {"readOnlyHint": true},
+					"_meta": {"example.com/tool": 1},
+					"inputSchema": {"type": "object"}
+				}],
+				"_meta": {"example.com/list": "leaf"}
+			}`),
+		},
+	})
+
+	resp := postHubRPC(t, testHub(bus), `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":"next-page"}}`)
+	tool := findRawTool(t, resp, "remote-tool")
+	assertJSONEqual(t, "title", tool["title"], `"Remote tool"`)
+	assertJSONEqual(t, "annotations", tool["annotations"], `{"readOnlyHint": true}`)
+	assertJSONEqual(t, "tool _meta", tool["_meta"], `{"example.com/tool": 1}`)
+	var listed map[string]json.RawMessage
+	if err := json.Unmarshal(resp.Result, &listed); err != nil {
+		t.Fatalf("decode tools/list result: %v", err)
+	}
+	assertJSONEqual(t, "result _meta", listed["_meta"], `{"example.com/list": "leaf"}`)
+}
+
 func TestHubPromptsListUsesGlobalListQueue(t *testing.T) {
 	bus := newStaticNATSRequester(t, map[string]fakeNATSResponse{
 		shardbus.ListSubject(testSubjectPrefix): {
@@ -1482,9 +1537,9 @@ func listToolsRPCResponse(names ...string) mcp.JSONRPCResponse {
 	)
 }
 
-// rawListToolsRPCResponse builds the leaf reply from JSON text. The mcp.Tool
-// type cannot carry every JSON Schema keyword, so schema tests must not build
-// the leaf catalog with it.
+// rawListToolsRPCResponse builds the leaf reply from JSON text. Tests use it to
+// send tool entries that mcp.Tool cannot represent, for example a non-object
+// entry, an entry without a name, or a name with a wrong JSON type.
 func rawListToolsRPCResponse(result string) []byte {
 	return []byte(`{"jsonrpc":"2.0","id":1,"result":` + result + `}`)
 }
@@ -1548,6 +1603,10 @@ func findRawTool(t *testing.T, resp mcptransport.JSONRPCResponse, name string) m
 // that loses precision in float64 still fails the comparison.
 func assertJSONEqual(t *testing.T, field string, got json.RawMessage, want string) {
 	t.Helper()
+	if len(got) == 0 {
+		t.Errorf("%s is missing, want %s", field, want)
+		return
+	}
 	if !reflect.DeepEqual(decodeJSONWithNumbers(t, got), decodeJSONWithNumbers(t, []byte(want))) {
 		t.Errorf("%s = %s, want %s", field, got, want)
 	}
