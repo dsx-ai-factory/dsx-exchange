@@ -69,7 +69,7 @@ The bridge omits a leaf tool from its tool catalog in the following cases:
 - The tool name is `dsx_bridge_list_shards`.
 - The tool `inputSchema` already defines a `shard_id` property.
 - The tool entry is not a JSON object or does not have a string `name`.
-- The tool `inputSchema` is not a JSON object, its `properties` member is not a JSON object, or its `required` member is not an array of strings. A `null` value counts as a missing member.
+- The tool `inputSchema` is not a JSON object, its `properties` member is not a JSON object, or its `required` member is not an array of strings. A `null` value of the `inputSchema`, `properties`, or `required` member counts as a missing member. A `null` element in the `required` array is not a string.
 
 The other tools from the leaf catalog remain in the response.
 

@@ -250,6 +250,8 @@ func TestHubToolsListOmitsMalformedLeafToolEntries(t *testing.T) {
 				{"name":"string-schema","inputSchema":"object"},
 				{"name":"array-properties","inputSchema":{"type":"object","properties":[]}},
 				{"name":"string-required","inputSchema":{"type":"object","required":"rack"}},
+				{"name":"null-required-element","inputSchema":{"type":"object","required":[null]}},
+				{"name":"mixed-required-elements","inputSchema":{"type":"object","required":["rack",null]}},
 				{"name":"remote-tool","inputSchema":{"type":"object"}}
 			]}`),
 		},

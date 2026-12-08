@@ -169,9 +169,18 @@ func inputSchemaWithShardID(raw json.RawMessage) (json.RawMessage, error) {
 		return nil, err
 	}
 	properties[ShardIDArgument] = property
-	var required []string
-	if err := decodeOptional(schema["required"], &required); err != nil {
+	// Pointers separate a JSON null element from a string. json.Unmarshal
+	// decodes a null element of a []string as an empty string without an error.
+	var requiredItems []*string
+	if err := decodeOptional(schema["required"], &requiredItems); err != nil {
 		return nil, err
+	}
+	required := make([]string, 0, len(requiredItems)+1)
+	for _, item := range requiredItems {
+		if item == nil {
+			return nil, errors.New("input schema required must be an array of strings")
+		}
+		required = append(required, *item)
 	}
 	if !slices.Contains(required, ShardIDArgument) {
 		required = append(required, ShardIDArgument)
