@@ -519,7 +519,7 @@ Surveyor is configured via the `surveyor` section in values:
 surveyor:
   config:
     servers: "nats://nats:4222"   # NATS connection URL
-    expectedServers: 4            # 3 main + 1 nats-mtls; use 3 if mTLS is disabled
+    expectedServers: 4            # 3 main + 1 nats-mtls; set to 3 if mTLS is disabled
     accounts: true                # Enable account metrics
     jsz: all                      # JetStream metrics (streams, consumers)
     nkey:                         # NKey authentication to SYS account
