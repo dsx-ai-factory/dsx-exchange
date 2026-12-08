@@ -460,7 +460,7 @@ Surveyor exposes on port 7777: `nats_core_*` (server), `nats_account_*` (per-acc
 
 | Endpoint | Port | Purpose |
 |----------|------|---------|
-| `/healthz` | 8080 | Auth-callout liveness/readiness |
+| `/healthz` | 8000 | Auth-callout liveness/readiness |
 | `/metrics` | 9090 | Auth-callout Prometheus metrics |
 | `/metrics` | 7777 | Surveyor Prometheus metrics |
 

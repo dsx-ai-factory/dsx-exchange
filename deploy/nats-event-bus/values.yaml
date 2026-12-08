@@ -591,7 +591,13 @@ surveyor:
       memory: 128Mi
   config:
     servers: *natsInternalUrl
-    expectedServers: *natsClusterReplicas
+    # Servers the SYS account reports, used by the NATSSurveyIncomplete alert:
+    # the main cluster (natsClusterReplicas) plus, when
+    # global.eventBus.mtls.enabled is true, the nats-mtls server federated over
+    # its SYS leaf. Helm cannot derive this from global.eventBus.mtls.enabled,
+    # so templates/validation.yaml fails the render when this value does not
+    # match. Set it to 3 when disabling mTLS.
+    expectedServers: 4
     accounts: true
     # JetStream metrics via /jsz API (streams, consumers, storage)
     jsz: all
