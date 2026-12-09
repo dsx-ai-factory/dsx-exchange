@@ -26,6 +26,9 @@ type UserProfile struct {
 	Name        string          `json:"-"` // Friendly name from config (not serialized)
 	Account     string          `json:"account"`
 	Permissions jwt.Permissions `json:"permissions,omitempty"`
+	MaxSubs     int64           `json:"max_subs,omitempty"`
+	MaxData     int64           `json:"max_data,omitempty"`
+	MaxPayload  int64           `json:"max_payload,omitempty"`
 }
 
 // OAuth2Entry represents an OAuth2 user configuration
@@ -35,6 +38,9 @@ type OAuth2Entry struct {
 	Account       string          `json:"account"`
 	Permissions   jwt.Permissions `json:"permissions,omitempty"`
 	RequiredScope string          `json:"required_scope,omitempty"` // Required scope in JWT (defaults to "mqtt" if empty)
+	MaxSubs       int64           `json:"max_subs,omitempty"`
+	MaxData       int64           `json:"max_data,omitempty"`
+	MaxPayload    int64           `json:"max_payload,omitempty"`
 }
 
 // MTLSEntry represents an mTLS user configuration
@@ -42,6 +48,9 @@ type MTLSEntry struct {
 	Identity    string          `json:"identity"`
 	Account     string          `json:"account"`
 	Permissions jwt.Permissions `json:"permissions,omitempty"`
+	MaxSubs     int64           `json:"max_subs,omitempty"`
+	MaxData     int64           `json:"max_data,omitempty"`
+	MaxPayload  int64           `json:"max_payload,omitempty"`
 }
 
 // NKeyEntry represents an NKey user configuration
@@ -49,6 +58,9 @@ type NKeyEntry struct {
 	PublicKey   string          `json:"public_key"`
 	Account     string          `json:"account"`
 	Permissions jwt.Permissions `json:"permissions,omitempty"`
+	MaxSubs     int64           `json:"max_subs,omitempty"`
+	MaxData     int64           `json:"max_data,omitempty"`
+	MaxPayload  int64           `json:"max_payload,omitempty"`
 }
 
 // SVIDKey is the DSX workload identity that an SVID entry matches exactly
@@ -65,12 +77,18 @@ type SVIDEntry struct {
 	SVIDKey
 	Account     string          `json:"account"`
 	Permissions jwt.Permissions `json:"permissions,omitempty"`
+	MaxSubs     int64           `json:"max_subs,omitempty"`
+	MaxData     int64           `json:"max_data,omitempty"`
+	MaxPayload  int64           `json:"max_payload,omitempty"`
 }
 
 // NoAuthEntry represents a no-authentication user configuration
 type NoAuthEntry struct {
 	Account     string          `json:"account"`
 	Permissions jwt.Permissions `json:"permissions,omitempty"`
+	MaxSubs     int64           `json:"max_subs,omitempty"`
+	MaxData     int64           `json:"max_data,omitempty"`
+	MaxPayload  int64           `json:"max_payload,omitempty"`
 }
 
 // PermissionsConfig contains all authentication method mappings
@@ -195,6 +213,9 @@ func (pm *PermissionsManager) load(data []byte) error {
 				Name:        name,
 				Account:     account,
 				Permissions: entry.Permissions,
+				MaxSubs:     entry.MaxSubs,
+				MaxData:     entry.MaxData,
+				MaxPayload:  entry.MaxPayload,
 			},
 			requiredScope: requiredScope,
 		}
@@ -208,6 +229,9 @@ func (pm *PermissionsManager) load(data []byte) error {
 			Name:        name,
 			Account:     account,
 			Permissions: entry.Permissions,
+			MaxSubs:     entry.MaxSubs,
+			MaxData:     entry.MaxData,
+			MaxPayload:  entry.MaxPayload,
 		}
 	}
 
@@ -219,6 +243,9 @@ func (pm *PermissionsManager) load(data []byte) error {
 			Name:        name,
 			Account:     account,
 			Permissions: entry.Permissions,
+			MaxSubs:     entry.MaxSubs,
+			MaxData:     entry.MaxData,
+			MaxPayload:  entry.MaxPayload,
 		}
 	}
 
@@ -233,6 +260,9 @@ func (pm *PermissionsManager) load(data []byte) error {
 			Name:        "anonymous",
 			Account:     account,
 			Permissions: config.NoAuth.Permissions,
+			MaxSubs:     config.NoAuth.MaxSubs,
+			MaxData:     config.NoAuth.MaxData,
+			MaxPayload:  config.NoAuth.MaxPayload,
 		}
 		pm.noauthProfile.Store(&noauthProfile)
 	} else {
@@ -293,6 +323,9 @@ func buildSVIDLookup(entries map[string]*SVIDEntry) (map[SVIDKey]UserProfile, er
 			Name:        name,
 			Account:     account,
 			Permissions: entry.Permissions,
+			MaxSubs:     entry.MaxSubs,
+			MaxData:     entry.MaxData,
+			MaxPayload:  entry.MaxPayload,
 		}
 	}
 	return lookup, nil

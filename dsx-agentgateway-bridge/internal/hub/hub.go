@@ -5,6 +5,7 @@ package hub
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,7 +109,12 @@ func Run(ctx context.Context, cfg config.Hub) error {
 	health.Register(mux, func() bool {
 		return ready() && h.shardCache.trafficReady()
 	})
-	mux.Handle("/", withRequestLog(slog.Default(), http.HandlerFunc(h.handleMCP)))
+	handler := http.Handler(http.HandlerFunc(h.handleMCP))
+	handler = withRequestLog(slog.Default(), handler)
+	if cfg.AuthSecret != "" {
+		handler = withAuth(cfg.AuthSecret, handler)
+	}
+	mux.Handle("/", handler)
 	return runHTTP(ctx, "bridge-hub", cfg.ListenAddr, cfg.HTTPWriteTimeout, cfg.HTTPRequestTimeout, mux)
 }
 
@@ -130,7 +136,12 @@ func NewHandler(cfg config.Hub) (http.Handler, error) {
 		return nil, fmt.Errorf("hub Config.Bus is required")
 	}
 	h := newHub(cfg)
-	return withRequestLog(slog.Default(), http.HandlerFunc(h.handleMCP)), nil
+	handler := http.Handler(http.HandlerFunc(h.handleMCP))
+	handler = withRequestLog(slog.Default(), handler)
+	if cfg.AuthSecret != "" {
+		handler = withAuth(cfg.AuthSecret, handler)
+	}
+	return handler, nil
 }
 
 func newHub(cfg config.Hub) hub {
@@ -177,8 +188,6 @@ func (h hub) writeRPCParseError(w http.ResponseWriter) {
 
 func newLeafRequest(ctx context.Context, sourceHeaders http.Header, subject string, body []byte) *nats.Msg {
 	headers := sourceHeaders.Clone()
-	// MCP sessions belong to one HTTP peer. The bridge is stateless across NATS,
-	// so leaves must not inherit the caller's session id.
 	headers.Del("Mcp-Session-Id")
 	telemetry.InjectTraceContext(ctx, headers)
 	return &nats.Msg{
@@ -186,4 +195,20 @@ func newLeafRequest(ctx context.Context, sourceHeaders http.Header, subject stri
 		Header:  nats.Header(headers),
 		Data:    body,
 	}
+}
+
+func withAuth(secret string, next http.Handler) http.Handler {
+	bearerSecret := "Bearer " + secret
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		matchBearer := subtle.ConstantTimeCompare([]byte(auth), []byte(bearerSecret)) == 1
+		matchRaw := subtle.ConstantTimeCompare([]byte(auth), []byte(secret)) == 1
+
+		if !matchBearer && !matchRaw {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		r.Header.Del("Authorization")
+		next.ServeHTTP(w, r)
+	})
 }
