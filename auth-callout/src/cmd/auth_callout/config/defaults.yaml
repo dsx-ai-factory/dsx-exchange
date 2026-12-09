@@ -3,6 +3,7 @@
 
 # Default service configuration
 # Service-specific configuration values are defined here
+enable-noauth: false
 host:
   port: 8000
   name: "0.0.0.0"

@@ -26,6 +26,7 @@ auth-callout:
         enabled: true
 
   serviceConfig:
+    enable-noauth: true
     jwks:
       url: "http://172.18.200.1/jwks.json"
       issuer: "http://172.18.200.1"
