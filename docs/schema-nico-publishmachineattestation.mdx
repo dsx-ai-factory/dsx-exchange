@@ -1,0 +1,63 @@
+# Publish Machine Attestation
+
+Publish a machine's attestation state when it changes, and again periodically.
+
+**Direction:** Publish (send)
+
+## Channel
+
+```text
+NICO/v1/machine/{machineId}/attestation
+```
+
+### Parameters
+
+| Parameter | Description |
+|-----------|-------------|
+| `machineId` | Unique identifier for the machine, a host or a DPU. |
+
+## Message: Machine Attestation
+
+**Content Type:** `application/json`
+
+A machine's full attestation state. Messages can be lost or repeated, and `revision` values can skip numbers. Keep the message with the newest `machine_created_at`, then the highest `revision`.
+
+### Payload
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `machine_id` | string | Yes |  |
+| `machine_created_at` | string (date-time) | Yes | Changes when NICo finds a removed machine again. `revision` then starts again at 1. |
+| `revision` | integer (uint64) | Yes |  |
+| `updated_at` | string (date-time) | Yes |  |
+| `what_changed` | object | Yes |  |
+| `what_changed.kind` | string | Yes | Values: `JobStarted`, `NotScheduled`, `JobFinished`, `JobWaived`, `OperatorFailed`, `StandingWaiverSet`, `StandingWaiverCleared`, `SpdmDisabled`, ... (10 total) |
+| `what_changed.job_id` | string (uuid) | No | Set only for `JobStarted`, `JobFinished`, `JobWaived`, and `OperatorFailed`. |
+| `status` | string | Yes | Values: `SpdmDisabled`, `InProgress`, `Failed`, `Waived`, `NotAttested`, `Passed` |
+| `not_attested_reason` | string or null | Yes | Set only when `status` is `NotAttested`. A later spec version can add values. Treat an unknown value like `NoResult`. Values: `MachineRemoved`, `NoDecision`, `NoProfile`, `ClassNotRecorded`, `Attes... |
+| `standing_waiver` | [AttestationStandingWaiver](schema-nico-schemas.mdx#attestationstandingwaiver) or null | Yes |  |
+| `scheduling_decision` | [AttestationSchedulingDecision](schema-nico-schemas.mdx#attestationschedulingdecision) or null | Yes |  |
+| `health_alerts` | array&lt;[AttestationHealthAlert](schema-nico-schemas.mdx#attestationhealthalert)&gt; | Yes |  |
+| `attesters` | array&lt;[AttesterState](schema-nico-schemas.mdx#attesterstate)&gt; | Yes |  |
+
+<Accordion title="Example payload">
+
+````json
+{
+  "machine_id": "fm100hsag07peffp850l14kvmhrqjf9h6jslilfahaknhvb6sq786c0g3jg",
+  "machine_created_at": "2026-05-14T12:00:00Z",
+  "revision": 4,
+  "updated_at": "2026-05-15T09:30:00Z",
+  "what_changed": {
+    "kind": "SpdmEnabled"
+  },
+  "status": "NotAttested",
+  "not_attested_reason": "NoDecision",
+  "standing_waiver": null,
+  "scheduling_decision": null,
+  "health_alerts": [],
+  "attesters": []
+}
+````
+
+</Accordion>

@@ -3,17 +3,20 @@
 
 asyncapi: 3.1.0
 info:
-  title: NICo Managed Host State Event Bus
-  version: 1.0.0
+  title: NICo Managed Host State and Attestation Event Bus
+  version: 1.1.0
   description: >
     AsyncAPI specification for NICo Managed Host State change events.
     This spec defines the message structure for publishing managed host state
     transitions and related metadata including DPU states, host initialization,
     validation, assignment, and reprovisioning states.
+    It also defines each machine's attestation event message.
 
     The MQTT topic path should follow the following format:
 
     - **State Changes**: NICO/v1/machine/{machineId}/state
+
+    - **Attestation**: NICO/v1/machine/{machineId}/attestation
 
 servers:
   production:
@@ -30,6 +33,14 @@ channels:
     messages:
       stateChangeMessage:
         $ref: "#/components/messages/ManagedHostStateChangeMessage"
+  machineAttestation:
+    address: "NICO/v1/machine/{machineId}/attestation"
+    parameters:
+      machineId:
+        description: Unique identifier for the machine, a host or a DPU.
+    messages:
+      attestationMessage:
+        $ref: "#/components/messages/MachineAttestationMessage"
 
 operations:
   publishManagedHostStateChange:
@@ -51,6 +62,26 @@ operations:
     description: >
       Subscribe to managed host state change events for monitoring,
       orchestration, and automation purposes.
+
+  publishMachineAttestation:
+    action: send
+    channel:
+      $ref: "#/channels/machineAttestation"
+    messages:
+      - $ref: "#/channels/machineAttestation/messages/attestationMessage"
+    description: >
+      Publish a machine's attestation state when it changes, and again
+      periodically.
+
+  subscribeMachineAttestation:
+    action: receive
+    channel:
+      $ref: "#/channels/machineAttestation"
+    messages:
+      - $ref: "#/channels/machineAttestation/messages/attestationMessage"
+    description: >
+      Subscribe to machine attestation state, for example, to quarantine a
+      machine that fails attestation and release it after it passes.
 
 components:
   messages:
@@ -74,6 +105,76 @@ components:
           managed_host_state:
             $ref: "#/components/schemas/ManagedHostState"
             description: The managed host state object with state name and details.
+    MachineAttestationMessage:
+      name: MachineAttestationMessage
+      title: Machine Attestation
+      description: >
+        A machine's full attestation state. Messages can be lost or repeated, and
+        `revision` values can skip numbers. Keep the message with the newest
+        `machine_created_at`, then the highest `revision`.
+      payload:
+        type: object
+        required: [machine_id, machine_created_at, revision, updated_at, what_changed, status, not_attested_reason, standing_waiver, scheduling_decision, health_alerts, attesters]
+        properties:
+          machine_id:
+            type: string
+          machine_created_at:
+            type: string
+            format: date-time
+            description: Changes when NICo finds a removed machine again. `revision` then starts again at 1.
+          revision:
+            type: integer
+            format: uint64
+          updated_at:
+            type: string
+            format: date-time
+          what_changed:
+            type: object
+            required: [kind]
+            properties:
+              kind:
+                type: string
+                enum: [JobStarted, NotScheduled, JobFinished, JobWaived, OperatorFailed, StandingWaiverSet, StandingWaiverCleared, SpdmDisabled, SpdmEnabled, MachineRemoved]
+              job_id:
+                description: Set only for `JobStarted`, `JobFinished`, `JobWaived`, and `OperatorFailed`.
+                type: string
+                format: uuid
+          status:
+            type: string
+            enum: [SpdmDisabled, InProgress, Failed, Waived, NotAttested, Passed]
+          not_attested_reason:
+            description: Set only when `status` is `NotAttested`. A later spec version can add values. Treat an unknown value like `NoResult`.
+            type: [string, "null"]
+            enum: [MachineRemoved, NoDecision, NoProfile, ClassNotRecorded, AttestationDisabled, NoAttestersFound, PolicyMatchedNothing, PartiallySatisfied, NoResult, null]
+          standing_waiver:
+            anyOf:
+              - $ref: "#/components/schemas/AttestationStandingWaiver"
+              - type: "null"
+          scheduling_decision:
+            anyOf:
+              - $ref: "#/components/schemas/AttestationSchedulingDecision"
+              - type: "null"
+          health_alerts:
+            type: array
+            items:
+              $ref: "#/components/schemas/AttestationHealthAlert"
+          attesters:
+            type: array
+            items:
+              $ref: "#/components/schemas/AttesterState"
+        examples:
+          - machine_id: fm100hsag07peffp850l14kvmhrqjf9h6jslilfahaknhvb6sq786c0g3jg
+            machine_created_at: "2026-05-14T12:00:00Z"
+            revision: 4
+            updated_at: "2026-05-15T09:30:00Z"
+            what_changed:
+              kind: SpdmEnabled
+            status: NotAttested
+            not_attested_reason: NoDecision
+            standing_waiver: null
+            scheduling_decision: null
+            health_alerts: []
+            attesters: []
 
   schemas:
     ManagedHostState:
@@ -2554,3 +2655,135 @@ components:
         - deprovision
         - initialdiscovery
         - reset
+    AttestationStandingWaiver:
+      type: object
+      required: [set_by, set_at, reason]
+      properties:
+        set_by:
+          type: string
+        set_at:
+          type: string
+          format: date-time
+        reason:
+          type: string
+    AttestationSchedulingDecision:
+      type: object
+      required: [outcome, hardware_class, used_any_fallback, profile_version, unsatisfied, attester_override, job_id]
+      properties:
+        outcome:
+          type: string
+          enum: [Scheduled, PartiallySatisfied, AttestationDisabled, NoAttestersFound, PolicyMatchedNothing, ClassNotRecorded, NoProfile, AttesterOverrideMatchedNothing, AttesterOverrideScheduled]
+        hardware_class:
+          type: [string, "null"]
+        used_any_fallback:
+          type: boolean
+        profile_version:
+          type: [string, "null"]
+        unsatisfied:
+          description: An object with `allowlist_patterns`, the string `denylist_excluded_everything`, or `null`.
+          anyOf:
+            - type: object
+              required: [allowlist_patterns]
+              properties:
+                allowlist_patterns:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      exact:
+                        type: string
+                      prefix:
+                        type: string
+            - type: string
+              enum: [denylist_excluded_everything]
+            - type: "null"
+        attester_override:
+          type: [array, "null"]
+          items:
+            type: string
+        job_id:
+          type: [string, "null"]
+          format: uuid
+    AttestationHealthAlert:
+      type: object
+      required: [id, message, classifications]
+      properties:
+        id:
+          type: string
+        target:
+          type: string
+        in_alert_since:
+          type: string
+          format: date-time
+        message:
+          type: string
+        tenant_message:
+          type: string
+        classifications:
+          type: array
+          items:
+            type: string
+    AttesterState:
+      type: object
+      required: [attester_id, firmware_version, result, unfinished_job]
+      properties:
+        attester_id:
+          type: string
+        firmware_version:
+          type: [string, "null"]
+        result:
+          anyOf:
+            - type: object
+              required: [job_id, started_at, completed_at, outcome, operator_request]
+              properties:
+                job_id:
+                  type: string
+                  format: uuid
+                started_at:
+                  type: string
+                  format: date-time
+                completed_at:
+                  type: [string, "null"]
+                  format: date-time
+                outcome:
+                  description: The string `Passed` or `Waived`, or an object with a `Failed` key.
+                  anyOf:
+                    - type: string
+                      enum: [Passed, Waived]
+                    - type: object
+                      required: [Failed]
+                      properties:
+                        Failed:
+                          type: object
+                          required: [category, reason, text, text_truncated]
+                          properties:
+                            category:
+                              type: string
+                              enum: [Attester, Verifier, Evidence, AttestationResult, Operator, Unknown]
+                            reason:
+                              anyOf:
+                                - type: string
+                                  enum: [CertificateLinkMissing, EvidenceLinkMissing, FirmwareVersionUnavailable, EvidenceCollectionFailed, RedfishRetriesExhausted, VerifierRetriesExhausted, VerifierRequestRejected, VerifierRejectedEvidence, NonceMismatch, ResultSignatureInvalid, ResultExpired, ResultIssuerMismatch, ResultMalformed, FailedByOperator]
+                                - type: "null"
+                            text:
+                              type: string
+                            text_truncated:
+                              type: boolean
+                operator_request:
+                  anyOf:
+                    - type: string
+                      enum: [waive, fail]
+                    - type: "null"
+            - type: "null"
+        unfinished_job:
+          anyOf:
+            - type: object
+              required: [job_id, started_at]
+              properties:
+                job_id:
+                  type: string
+                  format: uuid
+                started_at:
+                  type: string
+                  format: date-time
+            - type: "null"
