@@ -187,8 +187,14 @@ func (h hub) writeRPCParseError(w http.ResponseWriter) {
 }
 
 func newLeafRequest(ctx context.Context, sourceHeaders http.Header, subject string, body []byte) *nats.Msg {
-	headers := sourceHeaders.Clone()
-	headers.Del("Mcp-Session-Id")
+	headers := http.Header{}
+	allowedForwardHeaders := []string{"Content-Type", "Accept"}
+	for _, name := range allowedForwardHeaders {
+		if v := sourceHeaders.Get(name); v != "" {
+			headers.Set(name, v)
+		}
+	}
+
 	telemetry.InjectTraceContext(ctx, headers)
 	return &nats.Msg{
 		Subject: subject,
