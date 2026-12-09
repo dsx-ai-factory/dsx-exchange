@@ -107,21 +107,47 @@ func (h hub) handleToolsList(w http.ResponseWriter, r *http.Request, req mcptran
 		h.writeRPC(w, resp)
 		return
 	}
-	var listed mcp.ListToolsResult
-	if err := json.Unmarshal(resp.Result, &listed); err != nil {
+	listed, tools, err := decodeLeafToolsList(resp.Result)
+	if err != nil {
 		slog.Error("bridge tools/list response decode failed", "error", err)
 		h.writeRPCError(w, req.ID, mcp.INTERNAL_ERROR, "invalid leaf response")
 		return
 	}
 	// The bridge's own shard-discovery tool is local to the hub. Leaf tools are
 	// augmented below so invocation can be routed back to the selected shard.
-	listed.Tools = toolsWithShardID(listed.Tools)
+	tools = toolsWithShardID(tools)
 	// The cursor belongs to the leaf catalog. Add the local tool only to the
 	// first page so the hub does not change the leaf's page boundaries.
 	if params.Cursor == "" {
-		listed.Tools = append([]mcp.Tool{bridgeListShardsTool()}, listed.Tools...)
+		localTool, err := json.Marshal(bridgeListShardsTool())
+		if err != nil {
+			h.writeRPCError(w, req.ID, mcp.INTERNAL_ERROR, "failed to encode tool list")
+			return
+		}
+		tools = append([]json.RawMessage{localTool}, tools...)
+	}
+	if listed["tools"], err = json.Marshal(tools); err != nil {
+		h.writeRPCError(w, req.ID, mcp.INTERNAL_ERROR, "failed to encode tool list")
+		return
 	}
 	h.writeRPCResult(w, req.ID, listed)
+}
+
+// decodeLeafToolsList keeps the leaf result and its tools as raw JSON. The hub
+// then returns nextCursor, _meta, and tool schemas without a typed round trip.
+func decodeLeafToolsList(raw json.RawMessage) (map[string]json.RawMessage, []json.RawMessage, error) {
+	var listed map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		return nil, nil, err
+	}
+	if listed == nil {
+		listed = map[string]json.RawMessage{}
+	}
+	var tools []json.RawMessage
+	if err := decodeOptional(listed["tools"], &tools); err != nil {
+		return nil, nil, err
+	}
+	return listed, tools, nil
 }
 
 func (h hub) handleToolsCall(w http.ResponseWriter, r *http.Request, req mcptransport.JSONRPCRequest) {

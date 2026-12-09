@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -219,6 +220,164 @@ func TestHubToolsListPassesThroughLeafRPCError(t *testing.T) {
 	resp := postHubRPC(t, testHub(bus), `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`)
 	expectRPCErrorCode(t, resp, leafRejectedListCode)
 	assertCalls(t, bus.recordedCalls(), []expectedCall{{subject: shardbus.ListSubject(testSubjectPrefix)}})
+}
+
+func TestHubToolsListOmitsLeafToolsThatConflictWithShardRouting(t *testing.T) {
+	bus := newStaticNATSRequester(t, map[string]fakeNATSResponse{
+		shardbus.ListSubject(testSubjectPrefix): {
+			data: rawListToolsRPCResponse(`{"tools":[
+				{"name":"dsx_bridge_list_shards","inputSchema":{"type":"object"}},
+				{"name":"declares-shard-id","inputSchema":{"type":"object","properties":{"shard_id":{"type":"string"}}}},
+				{"name":"remote-tool","inputSchema":{"type":"object"}}
+			]}`),
+		},
+	})
+
+	resp := postHubRPC(t, testHub(bus), `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":"next-page"}}`)
+	if names := toolNames(decodeListedTools(t, resp).Tools); !slices.Equal(names, []string{"remote-tool"}) {
+		t.Fatalf("tools/list names = %v, want only remote tool", names)
+	}
+}
+
+func TestHubToolsListOmitsMalformedLeafToolEntries(t *testing.T) {
+	bus := newStaticNATSRequester(t, map[string]fakeNATSResponse{
+		shardbus.ListSubject(testSubjectPrefix): {
+			data: rawListToolsRPCResponse(`{"tools":[
+				1,
+				{"inputSchema":{"type":"object"}},
+				{"name":null,"inputSchema":{"type":"object"}},
+				{"name":7,"inputSchema":{"type":"object"}},
+				{"name":"string-schema","inputSchema":"object"},
+				{"name":"array-properties","inputSchema":{"type":"object","properties":[]}},
+				{"name":"string-required","inputSchema":{"type":"object","required":"rack"}},
+				{"name":"null-required-element","inputSchema":{"type":"object","required":[null]}},
+				{"name":"mixed-required-elements","inputSchema":{"type":"object","required":["rack",null]}},
+				{"name":"remote-tool","inputSchema":{"type":"object"}}
+			]}`),
+		},
+	})
+
+	resp := postHubRPC(t, testHub(bus), `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":"next-page"}}`)
+	if names := toolNames(decodeListedTools(t, resp).Tools); !slices.Equal(names, []string{"remote-tool"}) {
+		t.Fatalf("tools/list names = %v, want only remote tool", names)
+	}
+}
+
+func TestHubToolsListReturnsLeafNextCursor(t *testing.T) {
+	bus := newStaticNATSRequester(t, map[string]fakeNATSResponse{
+		shardbus.ListSubject(testSubjectPrefix): {
+			data: rawListToolsRPCResponse(`{"tools":[{"name":"remote-tool","inputSchema":{"type":"object"}}],"nextCursor":"page-2"}`),
+		},
+	})
+
+	resp := postHubRPC(t, testHub(bus), `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`)
+	if got := decodeListedTools(t, resp).NextCursor; got != "page-2" {
+		t.Fatalf("tools/list nextCursor = %q, want page-2", got)
+	}
+}
+
+func TestHubToolsListPreservesLeafSchemaKeywords(t *testing.T) {
+	const leafOutputSchema = `{
+		"type": "object",
+		"properties": {"rack": {"type": "string"}, "error": {"type": "string"}},
+		"oneOf": [{"required": ["rack"]}, {"required": ["error"]}]
+	}`
+	bus := newStaticNATSRequester(t, map[string]fakeNATSResponse{
+		shardbus.ListSubject(testSubjectPrefix): {
+			data: rawListToolsRPCResponse(`{"tools":[{
+				"name": "remote-tool",
+				"inputSchema": {
+					"$schema": "http://json-schema.org/draft-07/schema#",
+					"description": "Select one rack by name or by index.",
+					"type": "object",
+					"definitions": {"rack": {"type": "string", "maxLength": 16}},
+					"properties": {
+						"rack": {"$ref": "#/definitions/rack"},
+						"index": {"type": "integer", "maximum": 9007199254740993}
+					},
+					"anyOf": [{"required": ["rack"]}, {"required": ["index"]}],
+					"additionalProperties": false
+				},
+				"outputSchema": ` + leafOutputSchema + `
+			}]}`),
+		},
+	})
+	// The hub adds only the shard_id property and its required entry. All other
+	// keywords, including draft-07 definitions, must reach the caller unchanged.
+	const wantInputSchema = `{
+		"$schema": "http://json-schema.org/draft-07/schema#",
+		"description": "Select one rack by name or by index.",
+		"type": "object",
+		"definitions": {"rack": {"type": "string", "maxLength": 16}},
+		"properties": {
+			"rack": {"$ref": "#/definitions/rack"},
+			"index": {"type": "integer", "maximum": 9007199254740993},
+			"shard_id": {"type": "string", "description": "DSX shard id from dsx_bridge_list_shards."}
+		},
+		"required": ["shard_id"],
+		"anyOf": [{"required": ["rack"]}, {"required": ["index"]}],
+		"additionalProperties": false
+	}`
+
+	resp := postHubRPC(t, testHub(bus), `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`)
+	tool := findRawTool(t, resp, "remote-tool")
+	assertJSONEqual(t, "inputSchema", tool["inputSchema"], wantInputSchema)
+	assertJSONEqual(t, "outputSchema", tool["outputSchema"], leafOutputSchema)
+}
+
+func TestHubToolsListSetsObjectTypeWhenLeafSchemaTypeIsMissingOrNull(t *testing.T) {
+	bus := newStaticNATSRequester(t, map[string]fakeNATSResponse{
+		shardbus.ListSubject(testSubjectPrefix): {
+			data: rawListToolsRPCResponse(`{"tools":[
+				{"name":"missing-schema"},
+				{"name":"null-schema","inputSchema":null},
+				{"name":"missing-type","inputSchema":{}},
+				{"name":"null-members","inputSchema":{"type":null,"properties":null,"required":null}}
+			]}`),
+		},
+	})
+	// A null schema member counts as a missing member. The hub adds the
+	// routing argument and sets the object type in each case.
+	const wantInputSchema = `{
+		"type": "object",
+		"properties": {
+			"shard_id": {"type": "string", "description": "DSX shard id from dsx_bridge_list_shards."}
+		},
+		"required": ["shard_id"]
+	}`
+
+	resp := postHubRPC(t, testHub(bus), `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":"next-page"}}`)
+	for _, name := range []string{"missing-schema", "null-schema", "missing-type", "null-members"} {
+		assertJSONEqual(t, name+" inputSchema", findRawTool(t, resp, name)["inputSchema"], wantInputSchema)
+	}
+}
+
+func TestHubToolsListPreservesLeafToolAndResultMembers(t *testing.T) {
+	bus := newStaticNATSRequester(t, map[string]fakeNATSResponse{
+		shardbus.ListSubject(testSubjectPrefix): {
+			data: rawListToolsRPCResponse(`{
+				"tools":[{
+					"name": "remote-tool",
+					"title": "Remote tool",
+					"annotations": {"readOnlyHint": true},
+					"_meta": {"example.com/tool": 1},
+					"inputSchema": {"type": "object"}
+				}],
+				"_meta": {"example.com/list": "leaf"}
+			}`),
+		},
+	})
+
+	resp := postHubRPC(t, testHub(bus), `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":"next-page"}}`)
+	tool := findRawTool(t, resp, "remote-tool")
+	assertJSONEqual(t, "title", tool["title"], `"Remote tool"`)
+	assertJSONEqual(t, "annotations", tool["annotations"], `{"readOnlyHint": true}`)
+	assertJSONEqual(t, "tool _meta", tool["_meta"], `{"example.com/tool": 1}`)
+	var listed map[string]json.RawMessage
+	if err := json.Unmarshal(resp.Result, &listed); err != nil {
+		t.Fatalf("decode tools/list result: %v", err)
+	}
+	assertJSONEqual(t, "result _meta", listed["_meta"], `{"example.com/list": "leaf"}`)
 }
 
 func TestHubPromptsListUsesGlobalListQueue(t *testing.T) {
@@ -1380,6 +1539,13 @@ func listToolsRPCResponse(names ...string) mcp.JSONRPCResponse {
 	)
 }
 
+// rawListToolsRPCResponse builds the leaf reply from JSON text. Tests use it to
+// send tool entries that mcp.Tool cannot represent, for example a non-object
+// entry, an entry without a name, or a name with a wrong JSON type.
+func rawListToolsRPCResponse(result string) []byte {
+	return []byte(`{"jsonrpc":"2.0","id":1,"result":` + result + `}`)
+}
+
 func callToolRPCResponse() mcp.JSONRPCResponse {
 	return mcp.NewJSONRPCResultResponse(
 		mcp.NewRequestId(int64(1)),
@@ -1410,6 +1576,53 @@ func decodeListedTools(t *testing.T, resp mcptransport.JSONRPCResponse) mcp.List
 		t.Fatalf("decode tools/list result: %v", err)
 	}
 	return listed
+}
+
+// findRawTool reads the hub result without mcp.ListToolsResult, because that
+// type rewrites tool schemas during decode.
+func findRawTool(t *testing.T, resp mcptransport.JSONRPCResponse, name string) map[string]json.RawMessage {
+	t.Helper()
+	if resp.Error != nil {
+		t.Fatalf("RPC error: %+v", resp.Error)
+	}
+	var listed struct {
+		Tools []map[string]json.RawMessage `json:"tools"`
+	}
+	if err := json.Unmarshal(resp.Result, &listed); err != nil {
+		t.Fatalf("decode tools/list result: %v", err)
+	}
+	for _, tool := range listed.Tools {
+		var toolName string
+		if err := json.Unmarshal(tool["name"], &toolName); err == nil && toolName == name {
+			return tool
+		}
+	}
+	t.Fatalf("tool %q not found in %s", name, resp.Result)
+	return nil
+}
+
+// assertJSONEqual compares JSON values with json.Number, so a large integer
+// that loses precision in float64 still fails the comparison.
+func assertJSONEqual(t *testing.T, field string, got json.RawMessage, want string) {
+	t.Helper()
+	if len(got) == 0 {
+		t.Errorf("%s is missing, want %s", field, want)
+		return
+	}
+	if !reflect.DeepEqual(decodeJSONWithNumbers(t, got), decodeJSONWithNumbers(t, []byte(want))) {
+		t.Errorf("%s = %s, want %s", field, got, want)
+	}
+}
+
+func decodeJSONWithNumbers(t *testing.T, data []byte) any {
+	t.Helper()
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		t.Fatalf("decode JSON %s: %v", data, err)
+	}
+	return value
 }
 
 func assertEmptyListResult(t *testing.T, method string, resp mcptransport.JSONRPCResponse) {
