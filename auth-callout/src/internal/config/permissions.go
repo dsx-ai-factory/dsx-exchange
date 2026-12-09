@@ -4,6 +4,8 @@
 package config
 
 import (
+	"strings"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -182,6 +184,20 @@ func (pm *PermissionsManager) watch(ctx context.Context, filePath string, loaded
 }
 
 // load parses the permissions configuration and swaps in its lookups
+func safeExpandEnv(s string) string {
+	return os.Expand(s, func(v string) string {
+		vLower := strings.ToLower(v)
+		if strings.Contains(vLower, "secret") ||
+			strings.Contains(vLower, "seed") ||
+			strings.Contains(vLower, "token") ||
+			strings.Contains(vLower, "password") ||
+			strings.Contains(vLower, "key") {
+			return ""
+		}
+		return os.Getenv(v)
+	})
+}
+
 func (pm *PermissionsManager) load(data []byte) error {
 	var config PermissionsConfig
 	if err := json.Unmarshal(data, &config); err != nil {
@@ -189,13 +205,13 @@ func (pm *PermissionsManager) load(data []byte) error {
 	}
 
 	// Build lookup maps for O(1) access
-	// Expand env vars on string values (not keys) using os.ExpandEnv
+	// Expand env vars on string values (not keys) using safeExpandEnv
 	oauth2Lookup := make(map[oauth2Key]oauth2UserProfile)
 	for name, entry := range config.OAuth2 {
-		subject := os.ExpandEnv(entry.Subject)
-		azp := os.ExpandEnv(entry.Azp)
-		account := os.ExpandEnv(entry.Account)
-		requiredScope := os.ExpandEnv(entry.RequiredScope)
+		subject := safeExpandEnv(entry.Subject)
+		azp := safeExpandEnv(entry.Azp)
+		account := safeExpandEnv(entry.Account)
+		requiredScope := safeExpandEnv(entry.RequiredScope)
 
 		if subject == "" && azp == "" {
 			return fmt.Errorf("OAuth2 entry '%s' must have either 'subject' or 'azp' field", name)
@@ -223,8 +239,8 @@ func (pm *PermissionsManager) load(data []byte) error {
 
 	mtlsLookup := make(map[string]UserProfile)
 	for name, entry := range config.MTLS {
-		identity := os.ExpandEnv(entry.Identity)
-		account := os.ExpandEnv(entry.Account)
+		identity := safeExpandEnv(entry.Identity)
+		account := safeExpandEnv(entry.Account)
 		mtlsLookup[identity] = UserProfile{
 			Name:        name,
 			Account:     account,
@@ -237,8 +253,8 @@ func (pm *PermissionsManager) load(data []byte) error {
 
 	nkeyLookup := make(map[string]UserProfile)
 	for name, entry := range config.NKey {
-		publicKey := os.ExpandEnv(entry.PublicKey)
-		account := os.ExpandEnv(entry.Account)
+		publicKey := safeExpandEnv(entry.PublicKey)
+		account := safeExpandEnv(entry.Account)
 		nkeyLookup[publicKey] = UserProfile{
 			Name:        name,
 			Account:     account,
@@ -255,7 +271,7 @@ func (pm *PermissionsManager) load(data []byte) error {
 	}
 
 	if config.NoAuth != nil {
-		account := os.ExpandEnv(config.NoAuth.Account)
+		account := safeExpandEnv(config.NoAuth.Account)
 		noauthProfile := UserProfile{
 			Name:        "anonymous",
 			Account:     account,
@@ -305,13 +321,13 @@ func buildSVIDLookup(entries map[string]*SVIDEntry) (map[SVIDKey]UserProfile, er
 			return nil, fmt.Errorf("SVID entry '%s' is empty", name)
 		}
 		key := SVIDKey{
-			Tenant:    os.ExpandEnv(entry.Tenant),
-			Region:    os.ExpandEnv(entry.Region),
-			Service:   os.ExpandEnv(entry.Service),
-			Partition: os.ExpandEnv(entry.Partition),
-			Role:      os.ExpandEnv(entry.Role),
+			Tenant:    safeExpandEnv(entry.Tenant),
+			Region:    safeExpandEnv(entry.Region),
+			Service:   safeExpandEnv(entry.Service),
+			Partition: safeExpandEnv(entry.Partition),
+			Role:      safeExpandEnv(entry.Role),
 		}
-		account := os.ExpandEnv(entry.Account)
+		account := safeExpandEnv(entry.Account)
 		if key.Tenant == "" || key.Region == "" || key.Service == "" || key.Partition == "" || account == "" {
 			return nil, fmt.Errorf("SVID entry '%s' must set tenant, region, service, partition and account", name)
 		}
