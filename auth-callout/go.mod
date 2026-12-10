@@ -3,7 +3,7 @@
 
 module github.com/NVIDIA/dsx-exchange/auth-callout
 
-go 1.26.9
+go 1.26.0
 
 require (
 	github.com/MicahParks/jwkset v0.11.3

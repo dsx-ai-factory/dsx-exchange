@@ -10,6 +10,7 @@ host:
 # NATS connection and auth callout configuration
 nats:
   url: "nats://localhost:4222"
+  enable-noauth: false
 
 # OAuth2/JWKS configuration (non-secrets)
 jwks:

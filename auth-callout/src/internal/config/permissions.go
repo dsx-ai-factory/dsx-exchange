@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"sync/atomic"
+	"strings"
 	"time"
 
 	"github.com/nats-io/jwt/v2"
@@ -22,10 +23,19 @@ import (
 const permissionsReloadPollingInterval = 5 * time.Second
 
 // UserProfile contains the account and permissions for a user
+
+// NatsLimits contains the NATS resource limits for a user
+type NatsLimits struct {
+	Subs    int64 `json:"subs,omitempty"`
+	Data    int64 `json:"data,omitempty"`
+	Payload int64 `json:"payload,omitempty"`
+}
+
 type UserProfile struct {
 	Name        string          `json:"-"` // Friendly name from config (not serialized)
 	Account     string          `json:"account"`
 	Permissions jwt.Permissions `json:"permissions,omitempty"`
+	Limits      NatsLimits      `json:"limits,omitempty"`
 }
 
 // OAuth2Entry represents an OAuth2 user configuration
@@ -34,6 +44,7 @@ type OAuth2Entry struct {
 	Azp           string          `json:"azp,omitempty"` // Authorized party (client_id), alternative to subject
 	Account       string          `json:"account"`
 	Permissions   jwt.Permissions `json:"permissions,omitempty"`
+	Limits        NatsLimits      `json:"limits,omitempty"`
 	RequiredScope string          `json:"required_scope,omitempty"` // Required scope in JWT (defaults to "mqtt" if empty)
 }
 
@@ -42,6 +53,7 @@ type MTLSEntry struct {
 	Identity    string          `json:"identity"`
 	Account     string          `json:"account"`
 	Permissions jwt.Permissions `json:"permissions,omitempty"`
+	Limits      NatsLimits      `json:"limits,omitempty"`
 }
 
 // NKeyEntry represents an NKey user configuration
@@ -49,6 +61,7 @@ type NKeyEntry struct {
 	PublicKey   string          `json:"public_key"`
 	Account     string          `json:"account"`
 	Permissions jwt.Permissions `json:"permissions,omitempty"`
+	Limits      NatsLimits      `json:"limits,omitempty"`
 }
 
 // SVIDKey is the DSX workload identity that an SVID entry matches exactly
@@ -65,12 +78,14 @@ type SVIDEntry struct {
 	SVIDKey
 	Account     string          `json:"account"`
 	Permissions jwt.Permissions `json:"permissions,omitempty"`
+	Limits      NatsLimits      `json:"limits,omitempty"`
 }
 
 // NoAuthEntry represents a no-authentication user configuration
 type NoAuthEntry struct {
 	Account     string          `json:"account"`
 	Permissions jwt.Permissions `json:"permissions,omitempty"`
+	Limits      NatsLimits      `json:"limits,omitempty"`
 }
 
 // PermissionsConfig contains all authentication method mappings
@@ -174,10 +189,10 @@ func (pm *PermissionsManager) load(data []byte) error {
 	// Expand env vars on string values (not keys) using os.ExpandEnv
 	oauth2Lookup := make(map[oauth2Key]oauth2UserProfile)
 	for name, entry := range config.OAuth2 {
-		subject := os.ExpandEnv(entry.Subject)
-		azp := os.ExpandEnv(entry.Azp)
-		account := os.ExpandEnv(entry.Account)
-		requiredScope := os.ExpandEnv(entry.RequiredScope)
+		subject := expandEnv(entry.Subject)
+		azp := expandEnv(entry.Azp)
+		account := expandEnv(entry.Account)
+		requiredScope := expandEnv(entry.RequiredScope)
 
 		if subject == "" && azp == "" {
 			return fmt.Errorf("OAuth2 entry '%s' must have either 'subject' or 'azp' field", name)
@@ -195,6 +210,7 @@ func (pm *PermissionsManager) load(data []byte) error {
 				Name:        name,
 				Account:     account,
 				Permissions: entry.Permissions,
+				Limits: entry.Limits,
 			},
 			requiredScope: requiredScope,
 		}
@@ -202,23 +218,25 @@ func (pm *PermissionsManager) load(data []byte) error {
 
 	mtlsLookup := make(map[string]UserProfile)
 	for name, entry := range config.MTLS {
-		identity := os.ExpandEnv(entry.Identity)
-		account := os.ExpandEnv(entry.Account)
+		identity := expandEnv(entry.Identity)
+		account := expandEnv(entry.Account)
 		mtlsLookup[identity] = UserProfile{
 			Name:        name,
 			Account:     account,
 			Permissions: entry.Permissions,
+			Limits: entry.Limits,
 		}
 	}
 
 	nkeyLookup := make(map[string]UserProfile)
 	for name, entry := range config.NKey {
-		publicKey := os.ExpandEnv(entry.PublicKey)
-		account := os.ExpandEnv(entry.Account)
+		publicKey := expandEnv(entry.PublicKey)
+		account := expandEnv(entry.Account)
 		nkeyLookup[publicKey] = UserProfile{
 			Name:        name,
 			Account:     account,
 			Permissions: entry.Permissions,
+			Limits: entry.Limits,
 		}
 	}
 
@@ -228,11 +246,12 @@ func (pm *PermissionsManager) load(data []byte) error {
 	}
 
 	if config.NoAuth != nil {
-		account := os.ExpandEnv(config.NoAuth.Account)
+		account := expandEnv(config.NoAuth.Account)
 		noauthProfile := UserProfile{
 			Name:        "anonymous",
 			Account:     account,
 			Permissions: config.NoAuth.Permissions,
+			Limits: config.NoAuth.Limits,
 		}
 		pm.noauthProfile.Store(&noauthProfile)
 	} else {
@@ -275,13 +294,13 @@ func buildSVIDLookup(entries map[string]*SVIDEntry) (map[SVIDKey]UserProfile, er
 			return nil, fmt.Errorf("SVID entry '%s' is empty", name)
 		}
 		key := SVIDKey{
-			Tenant:    os.ExpandEnv(entry.Tenant),
-			Region:    os.ExpandEnv(entry.Region),
-			Service:   os.ExpandEnv(entry.Service),
-			Partition: os.ExpandEnv(entry.Partition),
-			Role:      os.ExpandEnv(entry.Role),
+			Tenant:    expandEnv(entry.Tenant),
+			Region:    expandEnv(entry.Region),
+			Service:   expandEnv(entry.Service),
+			Partition: expandEnv(entry.Partition),
+			Role:      expandEnv(entry.Role),
 		}
-		account := os.ExpandEnv(entry.Account)
+		account := expandEnv(entry.Account)
 		if key.Tenant == "" || key.Region == "" || key.Service == "" || key.Partition == "" || account == "" {
 			return nil, fmt.Errorf("SVID entry '%s' must set tenant, region, service, partition and account", name)
 		}
@@ -293,6 +312,7 @@ func buildSVIDLookup(entries map[string]*SVIDEntry) (map[SVIDKey]UserProfile, er
 			Name:        name,
 			Account:     account,
 			Permissions: entry.Permissions,
+			Limits: entry.Limits,
 		}
 	}
 	return lookup, nil
@@ -371,4 +391,15 @@ func (pm *PermissionsManager) Close() error {
 	pm.stopWatch()
 	<-pm.watchDone
 	return nil
+}
+
+
+func expandEnv(s string) string {
+	return os.Expand(s, func(k string) string {
+		kUpper := strings.ToUpper(k)
+		if strings.Contains(kUpper, "SEED") || strings.Contains(kUpper, "TOKEN") || strings.Contains(kUpper, "KEY") {
+			return ""
+		}
+		return os.Getenv(k)
+	})
 }
