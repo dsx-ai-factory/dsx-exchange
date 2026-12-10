@@ -232,5 +232,5 @@ async state stream without making the bus part of the synchronous request path.
 - [Architecture](architecture.md)
 - [BMS Integration](bms-integration.md)
 - [BMS Event Bus Schema](schema-bms.mdx)
-- [NICo Host State Schema](schema-nico.mdx)
+- [NICo Host State and Attestation Schema](schema-nico.mdx)
 - [Power Management Schema](schema-dsx-flex.mdx)

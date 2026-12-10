@@ -478,9 +478,10 @@ def _type_str(schema: dict, spec: dict, schema_doc: str | None = None) -> str:
     if isinstance(t, list):
         return " or ".join(str(x) for x in t)
 
-    if "oneOf" in schema:
+    if "oneOf" in schema or "anyOf" in schema:
+        key = "oneOf" if "oneOf" in schema else "anyOf"
         parts = []
-        for item in schema["oneOf"]:
+        for item in schema[key]:
             parts.append(_type_str(item, spec, schema_doc=schema_doc))
         return " or ".join(parts)
 
