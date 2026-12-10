@@ -78,6 +78,7 @@ type NATSConfig struct {
 	NKeySeed   string `koanf:"nkey-seed"`   // NATS connection NKey seed (from Vault)
 	IssuerSeed string `koanf:"issuer-seed"` // Issuer account signing key seed (from Vault)
 	XKeySeed   string `koanf:"xkey-seed"`   // XKey seed for encryption (from Vault, optional)
+	EnableNoAuth bool `koanf:"enable-noauth"`
 }
 
 // JWKSConfig contains OAuth2/JWKS configuration
@@ -149,6 +150,9 @@ func New(config ServiceConfig, logger *otelzap.Logger) *Service {
 	// SVID authenticator. It goes before OAuth2, which claims any NATS token,
 	// so that username "svid" and SVID tokens always reach it.
 	if config.SVID != nil {
+		if config.SVID.AllowInsecure {
+			logger.Warn("SVID JWKS allow-insecure is true! This permits HTTP JWKS fetching and is vulnerable to MITM.")
+		}
 		svidAuth, err := auth.NewSVIDAuthenticator(*config.SVID, pm, logger, serviceName)
 		if err != nil {
 			logger.Fatal("error initializing SVID authenticator", zap.Error(err))
@@ -159,6 +163,9 @@ func New(config ServiceConfig, logger *otelzap.Logger) *Service {
 
 	// OAuth2 authenticator
 	if config.JWKS.URL != "" {
+		if config.JWKS.AllowInsecure {
+			logger.Warn("OAuth2 JWKS allow-insecure is true! This permits HTTP JWKS fetching and is vulnerable to MITM.")
+		}
 		oauth2Auth, err := auth.NewOAuth2Authenticator(config.JWKS.URL, config.JWKS.Issuer, config.JWKS.Audience, config.JWKS.SigningAlgorithms, config.JWKS.AllowInsecure, pm, logger, serviceName)
 		if err != nil {
 			logger.Fatal("error initializing OAuth2 authenticator", zap.Error(err))
@@ -186,8 +193,11 @@ func New(config ServiceConfig, logger *otelzap.Logger) *Service {
 	authenticators = append(authenticators, nkeyAuth)
 
 	// NoAuth authenticator (fallback)
-	noauthAuth := auth.NewNoAuthAuthenticator(pm, logger, serviceName)
-	authenticators = append(authenticators, noauthAuth)
+	if config.NATS.EnableNoAuth {
+		logger.Warn("NoAuth authenticator is enabled! Anonymous NATS access may be possible.")
+		noauthAuth := auth.NewNoAuthAuthenticator(pm, logger, serviceName)
+		authenticators = append(authenticators, noauthAuth)
+	}
 
 	// Setup HTTP router for health/metrics
 	rootRouter := mux.NewRouter()
@@ -305,7 +315,7 @@ func (s *Service) Run(ctx context.Context) error {
 
 	// Create authorization handler
 	authorizerFn := func(req *jwt.AuthorizationRequest) (string, error) {
-		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		ctx = obslogging.AttachLoggerToContext(ctx, s.logger)
 		return s.handleAuthRequest(ctx, req)
@@ -495,9 +505,26 @@ func (s *Service) handleAuthRequest(ctx context.Context, req *jwt.AuthorizationR
 	uc.Permissions = userProfile.Permissions
 
 	// Set unlimited limits for JetStream operations
-	uc.Subs = -1           // Unlimited subscriptions
-	uc.Data = -1           // Unlimited data
-	uc.Limits.Payload = -1 // Unlimited payload
+uc.Subs = 100
+	if userProfile.Limits.Subs != 0 {
+		uc.Subs = userProfile.Limits.Subs
+	} else if userProfile.Limits.Subs == -1 {
+		uc.Subs = -1
+	}
+
+	uc.Data = 10 * 1024 * 1024
+	if userProfile.Limits.Data != 0 {
+		uc.Data = userProfile.Limits.Data
+	} else if userProfile.Limits.Data == -1 {
+		uc.Data = -1
+	}
+
+	uc.Limits.Payload = 1024 * 1024
+	if userProfile.Limits.Payload != 0 {
+		uc.Limits.Payload = userProfile.Limits.Payload
+	} else if userProfile.Limits.Payload == -1 {
+		uc.Limits.Payload = -1
+	}
 
 	// Validate the claims
 	vr := jwt.CreateValidationResults()
