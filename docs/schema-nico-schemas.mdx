@@ -475,7 +475,7 @@ A context for passing information between states thoughout the BOM validation pr
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
 | `count` | integer (uint32) | Yes |  |
-| `disable_secure_boot_state` | any | No |  |
+| `disable_secure_boot_state` | [SetSecureBootState](schema-nico-schemas.mdx#setsecurebootstate) or null | No |  |
 | `dpudiscoverystate` | string | Yes | Values: `disablesecureboot` |
 
 ### Variant 6
@@ -766,7 +766,7 @@ A context for passing information between states thoughout the BOM validation pr
 | `resetfornewfirmware.delay_until` | integer or null | No |  |
 | `resetfornewfirmware.final_version` | string | Yes |  |
 | `resetfornewfirmware.firmware_type` | [FirmwareComponentType](schema-nico-schemas.mdx#firmwarecomponenttype) | Yes | Values: `bmc`, `cec`, `uefi`, `nic`, `cpldmb`, `cpldpdb`, `hgxbmc`, `combinedbmcuefi`, ... (10 total) |
-| `resetfornewfirmware.last_power_drain_operation` | any | No |  |
+| `resetfornewfirmware.last_power_drain_operation` | [PowerDrainState](schema-nico-schemas.mdx#powerdrainstate) or null | No |  |
 | `resetfornewfirmware.power_drains_needed` | integer or null | No |  |
 
 ### Variant 7
@@ -1013,7 +1013,7 @@ Whether lockdown should be enabled or disabled in an operation
 
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
-| `set_boot_order_info` | any | No |  |
+| `set_boot_order_info` | [SetBootOrderInfo](schema-nico-schemas.mdx#setbootorderinfo) or null | No |  |
 | `state` | string | Yes | Values: `setbootorder` |
 
 ### uefisetup
@@ -1811,5 +1811,53 @@ Substates of enabling/disabling lockdown
 ## CleanupContext
 
 **Allowed values:** `deprovision`, `initialdiscovery`, `reset`
+
+---
+
+## AttestationStandingWaiver
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `set_by` | string | Yes |  |
+| `set_at` | string (date-time) | Yes |  |
+| `reason` | string | Yes |  |
+
+---
+
+## AttestationSchedulingDecision
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `outcome` | string | Yes | Values: `Scheduled`, `PartiallySatisfied`, `AttestationDisabled`, `NoAttestersFound`, `PolicyMatchedNothing`, `ClassNotRecorded`, `NoProfile`, `AttesterOverrideMatchedNothing`, ... (9 total) |
+| `hardware_class` | string or null | Yes |  |
+| `used_any_fallback` | boolean | Yes |  |
+| `profile_version` | string or null | Yes |  |
+| `unsatisfied` | object or string or null | Yes | An object with `allowlist_patterns`, the string `denylist_excluded_everything`, or `null`. |
+| `attester_override` | array or null | Yes |  |
+| `job_id` | string or null | Yes |  |
+
+---
+
+## AttestationHealthAlert
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `id` | string | Yes |  |
+| `target` | string | No |  |
+| `in_alert_since` | string (date-time) | No |  |
+| `message` | string | Yes |  |
+| `tenant_message` | string | No |  |
+| `classifications` | array&lt;string&gt; | Yes |  |
+
+---
+
+## AttesterState
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `attester_id` | string | Yes |  |
+| `firmware_version` | string or null | Yes |  |
+| `result` | object or null | Yes |  |
+| `unfinished_job` | object or null | Yes |  |
 
 ---
