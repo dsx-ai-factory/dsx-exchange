@@ -229,6 +229,7 @@ func TestPermissionsManagerGetProfilesBeforeLoad(t *testing.T) {
 func TestPermissionsManagerRejectsInvalidEntries(t *testing.T) {
 	tests := []struct {
 		name      string
+		unsetEnv  string
 		config    PermissionsConfig
 		wantError string
 	}{
@@ -249,6 +250,7 @@ func TestPermissionsManagerRejectsInvalidEntries(t *testing.T) {
 		},
 		{
 			name:      "oauth2 unset account variable",
+			unsetEnv:  "TEST_OAUTH2_UNSET",
 			config:    PermissionsConfig{OAuth2: map[string]*OAuth2Entry{"unset": {Azp: "client", Account: "${TEST_OAUTH2_UNSET}"}}},
 			wantError: "OAuth2 entry 'unset' must set account",
 		},
@@ -285,6 +287,7 @@ func TestPermissionsManagerRejectsInvalidEntries(t *testing.T) {
 		},
 		{
 			name:      "mtls unset identity variable",
+			unsetEnv:  "TEST_MTLS_UNSET",
 			config:    PermissionsConfig{MTLS: map[string]*MTLSEntry{"unset": {Identity: "${TEST_MTLS_UNSET}", Account: "CSC"}}},
 			wantError: "mTLS entry 'unset' must set identity and account",
 		},
@@ -313,6 +316,7 @@ func TestPermissionsManagerRejectsInvalidEntries(t *testing.T) {
 		},
 		{
 			name:      "nkey unset public_key variable",
+			unsetEnv:  "TEST_NKEY_UNSET",
 			config:    PermissionsConfig{NKey: map[string]*NKeyEntry{"unset": {PublicKey: "${TEST_NKEY_UNSET}", Account: "CSC"}}},
 			wantError: "NKey entry 'unset' must set public_key and account",
 		},
@@ -331,6 +335,7 @@ func TestPermissionsManagerRejectsInvalidEntries(t *testing.T) {
 		},
 		{
 			name:      "noauth unset account variable",
+			unsetEnv:  "TEST_NOAUTH_UNSET",
 			config:    PermissionsConfig{NoAuth: &NoAuthEntry{Account: "${TEST_NOAUTH_UNSET}"}},
 			wantError: "noauth entry must set account",
 		},
@@ -338,6 +343,11 @@ func TestPermissionsManagerRejectsInvalidEntries(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			if test.unsetEnv != "" {
+				// Record the original value for restoration, then remove it for this subtest.
+				t.Setenv(test.unsetEnv, "")
+				require.NoError(t, os.Unsetenv(test.unsetEnv))
+			}
 			data, err := json.Marshal(test.config)
 			require.NoError(t, err)
 
@@ -346,6 +356,57 @@ func TestPermissionsManagerRejectsInvalidEntries(t *testing.T) {
 			require.ErrorContains(t, err, test.wantError)
 		})
 	}
+}
+
+func TestPermissionsManagerRejectsDuplicateJSONKeys(t *testing.T) {
+	tests := []struct {
+		name      string
+		rawJSON   string
+		wantError string
+	}{
+		{
+			name:      "repeated oauth2 entry name shadows null entry",
+			rawJSON:   `{"oauth2":{"app":null,"app":{"azp":"client","account":"APP2"}}}`,
+			wantError: `duplicate JSON key "oauth2.app"`,
+		},
+		{
+			name:      "repeated mtls entry name",
+			rawJSON:   `{"mtls":{"dev":{"identity":"CN=a","account":"APP1"},"dev":{"identity":"CN=b","account":"APP2"}}}`,
+			wantError: `duplicate JSON key "mtls.dev"`,
+		},
+		{
+			name:      "repeated nkey entry name",
+			rawJSON:   `{"nkey":{"svc":{"public_key":"U1","account":"APP1"},"svc":{"public_key":"U2","account":"APP2"}}}`,
+			wantError: `duplicate JSON key "nkey.svc"`,
+		},
+		{
+			name:      "repeated svid entry name",
+			rawJSON:   `{"svid":{"rule":null,"rule":{"tenant":"t","region":"r","service":"s","partition":"p","account":"CSC"}}}`,
+			wantError: `duplicate JSON key "svid.rule"`,
+		},
+		{
+			name:      "repeated top-level section",
+			rawJSON:   `{"oauth2":{"a":{"azp":"c1","account":"APP1"}},"oauth2":{"b":{"azp":"c2","account":"APP2"}}}`,
+			wantError: `duplicate JSON key "oauth2"`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			pm := &PermissionsManager{logger: testLogger()}
+			err := pm.load([]byte(test.rawJSON))
+			require.ErrorContains(t, err, test.wantError)
+		})
+	}
+
+	t.Run("unique entry name loads normally", func(t *testing.T) {
+		pm := &PermissionsManager{logger: testLogger()}
+		err := pm.load([]byte(`{"oauth2":{"app":{"azp":"client","account":"APP2","permissions":{"pub":{"allow":["a.>"]}}}}}`))
+		require.NoError(t, err)
+		profile, _, ok := pm.GetOAuth2Profile("", "client")
+		require.True(t, ok)
+		assert.Equal(t, "APP2", profile.Account)
+	})
 }
 
 func TestPermissionsManagerKeepsSnapshotWhenReloadFails(t *testing.T) {
@@ -406,6 +467,17 @@ func TestPermissionsManagerAtomicSnapshotReload(t *testing.T) {
 		require.NoError(t, err)
 		return data
 	}
+	assertSnapshotAccount := func(t *testing.T, snap *permissionsSnapshot, want string) {
+		t.Helper()
+		if !assert.NotNil(t, snap) || !assert.NotNil(t, snap.noauth) {
+			return
+		}
+		assert.Equal(t, want, snap.noauth.Account)
+		assert.Equal(t, want, snap.oauth2[oauth2Key{Azp: "client"}].Account)
+		assert.Equal(t, want, snap.mtls["CN=device1"].Account)
+		assert.Equal(t, want, snap.nkey["UPUBKEY1"].Account)
+		assert.Equal(t, want, snap.svid[svidKey].Account)
+	}
 
 	v1 := marshalVersion("APP1")
 	v2 := marshalVersion("APP2")
@@ -413,37 +485,73 @@ func TestPermissionsManagerAtomicSnapshotReload(t *testing.T) {
 	pm := &PermissionsManager{logger: testLogger()}
 	require.NoError(t, pm.load(v1))
 
+	// A previously held snapshot must stay immutable after a newer snapshot loads.
+	retainedV1 := pm.snapshot.Load()
+	require.NoError(t, pm.load(v2))
+	publishedV2 := pm.snapshot.Load()
+	assert.NotSame(t, retainedV1, publishedV2)
+	assertSnapshotAccount(t, retainedV1, "APP1")
+	assertSnapshotAccount(t, publishedV2, "APP2")
+
+	// Synchronize the initial reload back to APP1 and then to APP2 so the reader
+	// must observe both versions before racing through repeated swaps.
+	require.NoError(t, pm.load(v1))
+
 	const iterations = 200
+	sawV1 := make(chan struct{})
+	loadedV2 := make(chan struct{})
+	sawV2 := make(chan struct{})
+	writerDone := make(chan struct{})
+	var sawAPP1, sawAPP2 bool
+
 	var wg sync.WaitGroup
 	wg.Add(2)
 
 	go func() {
 		defer wg.Done()
+		defer close(writerDone)
+		<-sawV1
+		assert.NoError(t, pm.load(v2))
+		close(loadedV2)
+		<-sawV2
 		for i := range iterations {
 			if i%2 == 0 {
-				assert.NoError(t, pm.load(v2))
-			} else {
 				assert.NoError(t, pm.load(v1))
+			} else {
+				assert.NoError(t, pm.load(v2))
 			}
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		for range iterations * 4 {
+		assertSnapshotAccount(t, pm.snapshot.Load(), "APP1")
+		sawAPP1 = true
+		close(sawV1)
+
+		<-loadedV2
+		assertSnapshotAccount(t, pm.snapshot.Load(), "APP2")
+		sawAPP2 = true
+		close(sawV2)
+
+		for {
 			snap := pm.snapshot.Load()
 			if !assert.NotNil(t, snap) || !assert.NotNil(t, snap.noauth) {
 				return
 			}
 			account := snap.noauth.Account
-			assert.Equal(t, account, snap.oauth2[oauth2Key{Azp: "client"}].Account)
-			assert.Equal(t, account, snap.mtls["CN=device1"].Account)
-			assert.Equal(t, account, snap.nkey["UPUBKEY1"].Account)
-			assert.Equal(t, account, snap.svid[svidKey].Account)
+			assertSnapshotAccount(t, snap, account)
+			select {
+			case <-writerDone:
+				return
+			default:
+			}
 		}
 	}()
 
 	wg.Wait()
+	assert.True(t, sawAPP1)
+	assert.True(t, sawAPP2)
 }
 
 func TestPermissionsManagerGetSVIDProfileBeforeLoad(t *testing.T) {

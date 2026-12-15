@@ -163,6 +163,17 @@ The chart renders this into a ConfigMap that the auth-callout pod mounts.
 
 Subject wildcards: `*` matches one token, `>` matches one or more tokens.
 
+### Validation and Hot Reload
+
+The `auth-callout` service validates `permissions.json` at startup and on every reload after `${VAR}` environment expansion. Every entry must meet these rules:
+
+- JSON objects must not repeat a key name at any level.
+- Named entries under `oauth2`, `mtls`, `nkey`, and `svid` must not be `null`.
+- Every entry must set `account` and its required identifier fields (`subject` or `azp` for `oauth2`, `identity` for `mtls`, `public_key` for `nkey`, and `tenant`, `region`, `service`, and `partition` for `svid`).
+- Two entries within the same authentication mode must not resolve to the same identity.
+
+When validation succeeds, `auth-callout` publishes the updated lookup tables together in one atomic snapshot. When validation fails at startup, the service exits with an error. When validation fails during a hot reload, the service logs `Error reloading config` and retains the previous permissions snapshot across all authentication modes.
+
 ## Secrets Management
 
 The auth-callout service requires three NKey seeds, provided as Kubernetes Secrets (Vault with Vault Secrets Operator is one option for managing these, but any secrets pipeline that materializes Kubernetes Secrets works):

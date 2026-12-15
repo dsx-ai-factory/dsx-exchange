@@ -171,6 +171,10 @@ func (pm *PermissionsManager) watch(ctx context.Context, filePath string, loaded
 
 // load parses the permissions configuration and swaps in one validated snapshot.
 func (pm *PermissionsManager) load(data []byte) error {
+	if err := rejectDuplicateJSONKeys(data); err != nil {
+		return err
+	}
+
 	var config PermissionsConfig
 	if err := json.Unmarshal(data, &config); err != nil {
 		return fmt.Errorf("failed to parse config JSON: %w", err)
@@ -226,6 +230,62 @@ func (pm *PermissionsManager) load(data []byte) error {
 		)
 	}
 
+	return nil
+}
+
+// rejectDuplicateJSONKeys rejects repeated member names in any JSON object
+// before json.Unmarshal collapses them into the last value.
+func rejectDuplicateJSONKeys(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	return validateUniqueJSONKeys(dec, "")
+}
+
+func validateUniqueJSONKeys(dec *json.Decoder, path string) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return fmt.Errorf("failed to parse config JSON: %w", err)
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("failed to parse config JSON: %w", err)
+			}
+			key, ok := keyTok.(string)
+			if !ok {
+				return fmt.Errorf("failed to parse config JSON: expected string key")
+			}
+			memberPath := key
+			if path != "" {
+				memberPath = path + "." + key
+			}
+			if _, exists := seen[key]; exists {
+				return fmt.Errorf("duplicate JSON key %q", memberPath)
+			}
+			seen[key] = struct{}{}
+			if err := validateUniqueJSONKeys(dec, memberPath); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return fmt.Errorf("failed to parse config JSON: %w", err)
+		}
+	case '[':
+		for dec.More() {
+			if err := validateUniqueJSONKeys(dec, path); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return fmt.Errorf("failed to parse config JSON: %w", err)
+		}
+	}
 	return nil
 }
 
