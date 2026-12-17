@@ -373,7 +373,7 @@ navigation:
           - page: Schemas
             path: ../docs/schema-dsx-flex-schemas.mdx
             slug: schemas
-      - section: NICo Host State
+      - section: NICo Host State and Attestation
         slug: nico
         contents:
           - page: Overview
@@ -387,6 +387,12 @@ navigation:
               - page: Subscribe Managed Host State Change
                 path: ../docs/schema-nico-subscribemanagedhoststatechange.mdx
                 slug: subscribemanagedhoststatechange
+              - page: Publish Machine Attestation
+                path: ../docs/schema-nico-publishmachineattestation.mdx
+                slug: publishmachineattestation
+              - page: Subscribe Machine Attestation
+                path: ../docs/schema-nico-subscribemachineattestation.mdx
+                slug: subscribemachineattestation
           - page: Messages
             path: ../docs/schema-nico-messages.mdx
             slug: messages

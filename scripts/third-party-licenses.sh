@@ -60,7 +60,9 @@ for module_dir in "${module_dirs[@]}"; do
   fi
 done
 
-cp "${raw}" "${normalized}"
+# go-licenses resolves the nats-io/jwt/v2 license path inconsistently between runs
+# (LICENSE vs v2/LICENSE). Only the repo root LICENSE exists, so pin to it.
+sed -E 's#^(github\.com/nats-io/jwt/v2,https://github\.com/nats-io/jwt/blob/[^/]+)/v2/LICENSE,#\1/LICENSE,#' "${raw}" >"${normalized}"
 
 while IFS= read -r override; do
   package_name="${override%%,*}"

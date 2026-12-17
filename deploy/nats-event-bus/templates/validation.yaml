@@ -136,6 +136,11 @@ and leaf connections. Reject ambiguous names before they become broken resources
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{/* Surveyor's expected server count must match the servers the SYS account reports, or NATSSurveyIncomplete alerts on a healthy bus. */}}
+{{- $expectedServers := add (int (index .Values "nats" "config" "cluster" "replicas")) (ternary (int (index .Values "nats-mtls" "config" "cluster" "replicas")) 0 (.Values.global.eventBus.mtls.enabled | default false)) -}}
+{{- if ne (int .Values.surveyor.config.expectedServers) (int $expectedServers) -}}
+{{- fail (printf "surveyor.config.expectedServers is %v but this configuration has %d NATS servers (the main cluster, plus nats-mtls when global.eventBus.mtls.enabled is true). Set surveyor.config.expectedServers to %d." .Values.surveyor.config.expectedServers (int $expectedServers) (int $expectedServers)) -}}
+{{- end -}}
 {{- range $name, $_ := $generatedAuthCalloutEnvNames -}}
 {{- if hasKey $authCalloutExtraEnvs $name -}}
 {{- fail (printf "auth-callout.extraEnvs.%s conflicts with a chart-generated auth-callout env var. Use a different operator-defined env var name." $name) -}}

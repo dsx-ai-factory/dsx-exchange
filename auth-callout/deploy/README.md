@@ -29,7 +29,7 @@ For mTLS authentication:
 
 | Port | Purpose |
 |------|---------|
-| 8080 | Health checks (`/livez`, `/healthz`) |
+| 8000 | Health checks (`/livez`, `/healthz`) |
 | 9090 | Prometheus metrics (if enabled) |
 
 ## Service Configuration
