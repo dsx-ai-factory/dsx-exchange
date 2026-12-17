@@ -53,6 +53,7 @@ func TestRunStopsWhenContextCanceled(t *testing.T) {
 			URL:        natsServer.ClientURL(),
 			IssuerSeed: string(issuerSeed),
 		},
+		EnableNoAuth: true,
 		Permissions: PermissionsFileConfig{File: permissionsFile},
 	}, otelzap.New(zap.NewNop()))
 
@@ -261,6 +262,7 @@ func TestSVIDConnectionsThroughAuthCallout(t *testing.T) {
 			Audience:          "dsx-exchange",
 			SigningAlgorithms: []string{"ES256"},
 		},
+		EnableNoAuth: true,
 		Permissions: PermissionsFileConfig{File: permissionsFile},
 	}, otelzap.New(zap.NewNop()))
 	runService(t, svc)

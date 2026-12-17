@@ -19,6 +19,7 @@ import (
 
 const (
 	EnvBridgeRole                = "BRIDGE_ROLE"
+	EnvBridgeAuthSecret          = "BRIDGE_AUTH_SECRET"
 	EnvHealthAddr                = "HEALTH_ADDR"
 	EnvHTTPRequestTimeout        = "HTTP_REQUEST_TIMEOUT"
 	EnvHTTPWriteTimeout          = "HTTP_WRITE_TIMEOUT"
@@ -88,6 +89,7 @@ type NATSTLSConfig struct {
 }
 
 type Hub struct {
+	AuthSecret         string
 	ListenAddr         string
 	NATSURL            string
 	NATSOptions        []nats.Option
@@ -375,6 +377,7 @@ func LoadHub() (Hub, error) {
 		return Hub{}, fmt.Errorf("configure NATS client: %w", err)
 	}
 	return NormalizeHub(Hub{
+		AuthSecret:         os.Getenv(EnvBridgeAuthSecret),
 		NATSURL:            os.Getenv(EnvNATSURL),
 		NATSOptions:        opts,
 		SubjectPrefix:      os.Getenv(EnvSubjectPrefix),

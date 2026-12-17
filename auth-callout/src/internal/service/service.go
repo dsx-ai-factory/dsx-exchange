@@ -65,6 +65,7 @@ type ServiceConfig struct {
 	SVID          *auth.SVIDConfig              `koanf:"svid"`
 	MTLS          MTLSConfig                    `koanf:"mtls"`
 	Permissions   PermissionsFileConfig         `koanf:"permissions"`
+	EnableNoAuth  bool                          `koanf:"enable-noauth"`
 }
 
 type HostConfig struct {
@@ -159,6 +160,9 @@ func New(config ServiceConfig, logger *otelzap.Logger) *Service {
 
 	// OAuth2 authenticator
 	if config.JWKS.URL != "" {
+		if config.JWKS.AllowInsecure {
+			logger.Warn("JWKS AllowInsecure is ENABLED. This permits HTTP key fetching and is susceptible to MITM attacks. Do not use in production.")
+		}
 		oauth2Auth, err := auth.NewOAuth2Authenticator(config.JWKS.URL, config.JWKS.Issuer, config.JWKS.Audience, config.JWKS.SigningAlgorithms, config.JWKS.AllowInsecure, pm, logger, serviceName)
 		if err != nil {
 			logger.Fatal("error initializing OAuth2 authenticator", zap.Error(err))
@@ -186,8 +190,11 @@ func New(config ServiceConfig, logger *otelzap.Logger) *Service {
 	authenticators = append(authenticators, nkeyAuth)
 
 	// NoAuth authenticator (fallback)
-	noauthAuth := auth.NewNoAuthAuthenticator(pm, logger, serviceName)
-	authenticators = append(authenticators, noauthAuth)
+	if config.EnableNoAuth {
+		logger.Warn("NoAuth authenticator is ENABLED. Anonymous clients may gain NATS access if a 'noauth' entry is in permissions.json. Do not use in production.")
+		noauthAuth := auth.NewNoAuthAuthenticator(pm, logger, serviceName)
+		authenticators = append(authenticators, noauthAuth)
+	}
 
 	// Setup HTTP router for health/metrics
 	rootRouter := mux.NewRouter()
@@ -305,7 +312,7 @@ func (s *Service) Run(ctx context.Context) error {
 
 	// Create authorization handler
 	authorizerFn := func(req *jwt.AuthorizationRequest) (string, error) {
-		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		ctx = obslogging.AttachLoggerToContext(ctx, s.logger)
 		return s.handleAuthRequest(ctx, req)
@@ -495,9 +502,18 @@ func (s *Service) handleAuthRequest(ctx context.Context, req *jwt.AuthorizationR
 	uc.Permissions = userProfile.Permissions
 
 	// Set unlimited limits for JetStream operations
-	uc.Subs = -1           // Unlimited subscriptions
-	uc.Data = -1           // Unlimited data
-	uc.Limits.Payload = -1 // Unlimited payload
+	uc.Subs = userProfile.MaxSubs
+	if uc.Subs == 0 {
+		uc.Subs = 100
+	}
+	uc.Data = userProfile.MaxData
+	if uc.Data == 0 {
+		uc.Data = 10 * 1024 * 1024
+	}
+	uc.Limits.Payload = userProfile.MaxPayload
+	if uc.Limits.Payload == 0 {
+		uc.Limits.Payload = 1024 * 1024
+	}
 
 	// Validate the claims
 	vr := jwt.CreateValidationResults()

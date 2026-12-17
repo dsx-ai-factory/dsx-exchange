@@ -2,7 +2,7 @@
 * @dsx-ai-factory/dsx-exchange
 
 # CI/CD workflow changes
-.github/ @dsx-ai-factory/dsx-exchange
+.github/ @dsx-ai-factory/dsx-sw-admins
 
 # Security-sensitive files
-SECURITY.md @dsx-ai-factory/dsx-exchange
+SECURITY.md @dsx-ai-factory/dsx-sw-admins

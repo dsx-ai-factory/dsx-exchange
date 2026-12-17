@@ -22,3 +22,10 @@ While NVIDIA currently does not have a bug bounty program, we do offer acknowled
 ## NVIDIA Product Security
 
 For all security-related concerns, please visit NVIDIA's Product Security portal at https://www.nvidia.com/en-us/security
+
+## Security Operational Guidelines
+
+### Authentication Callout Configuration
+* **JWKS allow-insecure**: The `allow-insecure` flag permits HTTP key fetching and is susceptible to MITM attacks. It must **never** be enabled in production environments.
+* **NoAuth Authenticator**: The `enable-noauth` service config option permits anonymous access to NATS if a `noauth` entry is defined in the permissions configuration. This is meant only for isolated or development environments and must not be used in production.
+* **Permissions Configuration**: The `permissions.json` configuration file allows `os.ExpandEnv` templating for values (e.g., subject, account). Ensure the permissions file is tightly controlled as an attacker with write access to this file may be able to read environment variables through logs or manipulate authorization policies.
