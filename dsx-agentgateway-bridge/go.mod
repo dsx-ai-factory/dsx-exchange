@@ -3,7 +3,7 @@
 
 module github.com/NVIDIA/dsx-exchange/dsx-agentgateway-bridge
 
-go 1.26.9
+go 1.26.0
 
 require (
 	github.com/coreos/go-oidc/v3 v3.20.0

@@ -176,10 +176,13 @@ func (h hub) writeRPCParseError(w http.ResponseWriter) {
 }
 
 func newLeafRequest(ctx context.Context, sourceHeaders http.Header, subject string, body []byte) *nats.Msg {
-	headers := sourceHeaders.Clone()
-	// MCP sessions belong to one HTTP peer. The bridge is stateless across NATS,
-	// so leaves must not inherit the caller's session id.
-	headers.Del("Mcp-Session-Id")
+	headers := http.Header{}
+	// Only forward MCP protocol relevant headers, avoiding sensitive auth/state headers
+	for _, name := range []string{"Content-Type", "Accept"} {
+		if v := sourceHeaders.Values(name); len(v) > 0 {
+			headers[name] = v
+		}
+	}
 	telemetry.InjectTraceContext(ctx, headers)
 	return &nats.Msg{
 		Subject: subject,

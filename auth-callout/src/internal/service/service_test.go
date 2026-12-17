@@ -244,6 +244,7 @@ func TestSVIDConnectionsThroughAuthCallout(t *testing.T) {
 		HostConfig: HostConfig{Port: 0},
 		NATS: NATSConfig{
 			URL:        natsServer.ClientURL(),
+			EnableNoAuth: true,
 			NKeySeed:   string(calloutUserSeed),
 			IssuerSeed: string(issuerSeed),
 		},

@@ -1027,13 +1027,15 @@ func TestHubLeafStartupNotificationIgnoresInvalidShardID(t *testing.T) {
 	}
 }
 
-func TestHubLeafNATSRequestsPreserveCallerHeadersAndStripSessionID(t *testing.T) {
+func TestHubLeafNATSRequestsAllowlistCallerHeaders(t *testing.T) {
 	bus := newStaticNATSRequester(t, map[string]fakeNATSResponse{
 		shardbus.MCPSubject(testSubjectPrefix, "cpc-1"): jsonBridgeResponse(serializedRPCResponse(t, callToolRPCResponse())),
 	})
 	headers := http.Header{
 		"Mcp-Session-Id": []string{"session"},
+		"Authorization":  []string{"Bearer caller"},
 		"X-Keep":         []string{"value"},
+		"Content-Type":   []string{"application/json"},
 	}
 
 	postHubRPCWithHeaders(t, testHub(bus), `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"remote-tool","arguments":{"shard_id":"cpc-1","rack":"r1"}}}`, headers)
@@ -1041,14 +1043,17 @@ func TestHubLeafNATSRequestsPreserveCallerHeadersAndStripSessionID(t *testing.T)
 	calls := bus.recordedCalls()
 	assertCalls(t, calls, []expectedCall{{subject: shardbus.MCPSubject(testSubjectPrefix, "cpc-1")}})
 	gotHeaders := http.Header(calls[0].header)
-	if gotHeaders.Get("Authorization") != "Bearer caller" {
-		t.Fatalf("forwarded Authorization = %q, want caller header", gotHeaders.Get("Authorization"))
+	if gotHeaders.Get("Authorization") != "" {
+		t.Fatalf("forwarded Authorization = %q, want stripped", gotHeaders.Get("Authorization"))
 	}
-	if gotHeaders.Get("X-Keep") != "value" {
-		t.Fatalf("forwarded X-Keep = %q, want value", gotHeaders.Get("X-Keep"))
+	if gotHeaders.Get("X-Keep") != "" {
+		t.Fatalf("forwarded X-Keep = %q, want stripped", gotHeaders.Get("X-Keep"))
 	}
 	if gotHeaders.Get("Mcp-Session-Id") != "" {
 		t.Fatalf("forwarded Mcp-Session-Id = %q, want stripped", gotHeaders.Get("Mcp-Session-Id"))
+	}
+	if gotHeaders.Get("Content-Type") != "application/json" {
+		t.Fatalf("forwarded Content-Type = %q, want application/json", gotHeaders.Get("Content-Type"))
 	}
 }
 
