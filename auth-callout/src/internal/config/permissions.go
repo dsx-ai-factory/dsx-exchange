@@ -82,16 +82,22 @@ type PermissionsConfig struct {
 	NoAuth *NoAuthEntry            `json:"noauth,omitempty"` // optional no-auth fallback
 }
 
+// permissionsSnapshot holds one immutable, validated permissions table set so
+// reloads publish every authentication method together.
+type permissionsSnapshot struct {
+	oauth2 map[oauth2Key]oauth2UserProfile
+	mtls   map[string]UserProfile
+	nkey   map[string]UserProfile
+	svid   map[SVIDKey]UserProfile
+	noauth *UserProfile
+}
+
 // PermissionsManager handles loading and hot-reloading of permissions
 type PermissionsManager struct {
-	oauth2Lookup  atomic.Pointer[map[oauth2Key]oauth2UserProfile] // key -> profile with scope
-	mtlsLookup    atomic.Pointer[map[string]UserProfile]          // identity -> profile
-	nkeyLookup    atomic.Pointer[map[string]UserProfile]          // public_key -> profile
-	svidLookup    atomic.Pointer[map[SVIDKey]UserProfile]         // DSX identity -> profile
-	noauthProfile atomic.Pointer[UserProfile]                     // optional no-auth profile
-	stopWatch     context.CancelFunc
-	watchDone     chan struct{}
-	logger        *otelzap.Logger
+	snapshot  atomic.Pointer[permissionsSnapshot]
+	stopWatch context.CancelFunc
+	watchDone chan struct{}
+	logger    *otelzap.Logger
 }
 
 // oauth2Key is the lookup key for OAuth2 profiles
@@ -163,63 +169,30 @@ func (pm *PermissionsManager) watch(ctx context.Context, filePath string, loaded
 	}
 }
 
-// load parses the permissions configuration and swaps in its lookups
+// load parses the permissions configuration and swaps in one validated snapshot.
 func (pm *PermissionsManager) load(data []byte) error {
+	if err := rejectDuplicateJSONKeys(data); err != nil {
+		return err
+	}
+
 	var config PermissionsConfig
 	if err := json.Unmarshal(data, &config); err != nil {
 		return fmt.Errorf("failed to parse config JSON: %w", err)
 	}
 
-	// Build lookup maps for O(1) access
-	// Expand env vars on string values (not keys) using os.ExpandEnv
-	oauth2Lookup := make(map[oauth2Key]oauth2UserProfile)
-	for name, entry := range config.OAuth2 {
-		subject := os.ExpandEnv(entry.Subject)
-		azp := os.ExpandEnv(entry.Azp)
-		account := os.ExpandEnv(entry.Account)
-		requiredScope := os.ExpandEnv(entry.RequiredScope)
-
-		if subject == "" && azp == "" {
-			return fmt.Errorf("OAuth2 entry '%s' must have either 'subject' or 'azp' field", name)
-		}
-		if requiredScope == "" {
-			requiredScope = "mqtt"
-		}
-
-		key := oauth2Key{
-			Subject: subject,
-			Azp:     azp,
-		}
-		oauth2Lookup[key] = oauth2UserProfile{
-			UserProfile: UserProfile{
-				Name:        name,
-				Account:     account,
-				Permissions: entry.Permissions,
-			},
-			requiredScope: requiredScope,
-		}
+	oauth2Lookup, err := buildOAuth2Lookup(config.OAuth2)
+	if err != nil {
+		return err
 	}
 
-	mtlsLookup := make(map[string]UserProfile)
-	for name, entry := range config.MTLS {
-		identity := os.ExpandEnv(entry.Identity)
-		account := os.ExpandEnv(entry.Account)
-		mtlsLookup[identity] = UserProfile{
-			Name:        name,
-			Account:     account,
-			Permissions: entry.Permissions,
-		}
+	mtlsLookup, err := buildMTLSLookup(config.MTLS)
+	if err != nil {
+		return err
 	}
 
-	nkeyLookup := make(map[string]UserProfile)
-	for name, entry := range config.NKey {
-		publicKey := os.ExpandEnv(entry.PublicKey)
-		account := os.ExpandEnv(entry.Account)
-		nkeyLookup[publicKey] = UserProfile{
-			Name:        name,
-			Account:     account,
-			Permissions: entry.Permissions,
-		}
+	nkeyLookup, err := buildNKeyLookup(config.NKey)
+	if err != nil {
+		return err
 	}
 
 	svidLookup, err := buildSVIDLookup(config.SVID)
@@ -227,27 +200,24 @@ func (pm *PermissionsManager) load(data []byte) error {
 		return err
 	}
 
-	if config.NoAuth != nil {
-		account := os.ExpandEnv(config.NoAuth.Account)
-		noauthProfile := UserProfile{
-			Name:        "anonymous",
-			Account:     account,
-			Permissions: config.NoAuth.Permissions,
-		}
-		pm.noauthProfile.Store(&noauthProfile)
-	} else {
-		pm.noauthProfile.Store(nil)
+	noauthProfile, err := buildNoAuthProfile(config.NoAuth)
+	if err != nil {
+		return err
 	}
 
-	// Atomic swaps
-	pm.oauth2Lookup.Store(&oauth2Lookup)
-	pm.mtlsLookup.Store(&mtlsLookup)
-	pm.nkeyLookup.Store(&nkeyLookup)
-	pm.svidLookup.Store(&svidLookup)
+	// Publish every lookup table together so concurrent readers never observe
+	// mixed state across authentication methods.
+	pm.snapshot.Store(&permissionsSnapshot{
+		oauth2: oauth2Lookup,
+		mtls:   mtlsLookup,
+		nkey:   nkeyLookup,
+		svid:   svidLookup,
+		noauth: noauthProfile,
+	})
 
 	noauthStr := "disabled"
-	if config.NoAuth != nil {
-		noauthStr = fmt.Sprintf("enabled (account: %s)", config.NoAuth.Account)
+	if noauthProfile != nil {
+		noauthStr = fmt.Sprintf("enabled (account: %s)", noauthProfile.Account)
 	}
 
 	if pm.logger != nil {
@@ -261,6 +231,178 @@ func (pm *PermissionsManager) load(data []byte) error {
 	}
 
 	return nil
+}
+
+// rejectDuplicateJSONKeys rejects repeated member names in any JSON object
+// before json.Unmarshal collapses them into the last value.
+func rejectDuplicateJSONKeys(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	return validateUniqueJSONKeys(dec, "")
+}
+
+func validateUniqueJSONKeys(dec *json.Decoder, path string) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return fmt.Errorf("failed to parse config JSON: %w", err)
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("failed to parse config JSON: %w", err)
+			}
+			key, ok := keyTok.(string)
+			if !ok {
+				return fmt.Errorf("failed to parse config JSON: expected string key")
+			}
+			memberPath := key
+			if path != "" {
+				memberPath = path + "." + key
+			}
+			if _, exists := seen[key]; exists {
+				return fmt.Errorf("duplicate JSON key %q", memberPath)
+			}
+			seen[key] = struct{}{}
+			if err := validateUniqueJSONKeys(dec, memberPath); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return fmt.Errorf("failed to parse config JSON: %w", err)
+		}
+	case '[':
+		for dec.More() {
+			if err := validateUniqueJSONKeys(dec, path); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return fmt.Errorf("failed to parse config JSON: %w", err)
+		}
+	}
+	return nil
+}
+
+// buildOAuth2Lookup indexes OAuth2 entries by subject and azp. Duplicate
+// identities fail the load rather than one silently winning.
+func buildOAuth2Lookup(entries map[string]*OAuth2Entry) (map[oauth2Key]oauth2UserProfile, error) {
+	lookup := make(map[oauth2Key]oauth2UserProfile, len(entries))
+	owners := make(map[oauth2Key]string, len(entries))
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		entry := entries[name]
+		if entry == nil {
+			return nil, fmt.Errorf("OAuth2 entry '%s' is empty", name)
+		}
+		subject := os.ExpandEnv(entry.Subject)
+		azp := os.ExpandEnv(entry.Azp)
+		account := os.ExpandEnv(entry.Account)
+		requiredScope := os.ExpandEnv(entry.RequiredScope)
+
+		if subject == "" && azp == "" {
+			return nil, fmt.Errorf("OAuth2 entry '%s' must have either 'subject' or 'azp' field", name)
+		}
+		if account == "" {
+			return nil, fmt.Errorf("OAuth2 entry '%s' must set account", name)
+		}
+		if requiredScope == "" {
+			requiredScope = "mqtt"
+		}
+
+		key := oauth2Key{
+			Subject: subject,
+			Azp:     azp,
+		}
+		if owner, ok := owners[key]; ok {
+			return nil, fmt.Errorf("OAuth2 entries '%s' and '%s' match the same identity", owner, name)
+		}
+		owners[key] = name
+		lookup[key] = oauth2UserProfile{
+			UserProfile: UserProfile{
+				Name:        name,
+				Account:     account,
+				Permissions: entry.Permissions,
+			},
+			requiredScope: requiredScope,
+		}
+	}
+	return lookup, nil
+}
+
+// buildMTLSLookup indexes mTLS entries by certificate identity. Duplicate
+// identities fail the load rather than one silently winning.
+func buildMTLSLookup(entries map[string]*MTLSEntry) (map[string]UserProfile, error) {
+	lookup := make(map[string]UserProfile, len(entries))
+	owners := make(map[string]string, len(entries))
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		entry := entries[name]
+		if entry == nil {
+			return nil, fmt.Errorf("mTLS entry '%s' is empty", name)
+		}
+		identity := os.ExpandEnv(entry.Identity)
+		account := os.ExpandEnv(entry.Account)
+		if identity == "" || account == "" {
+			return nil, fmt.Errorf("mTLS entry '%s' must set identity and account", name)
+		}
+		if owner, ok := owners[identity]; ok {
+			return nil, fmt.Errorf("mTLS entries '%s' and '%s' match the same identity", owner, name)
+		}
+		owners[identity] = name
+		lookup[identity] = UserProfile{
+			Name:        name,
+			Account:     account,
+			Permissions: entry.Permissions,
+		}
+	}
+	return lookup, nil
+}
+
+// buildNKeyLookup indexes NKey entries by public key. Duplicate public keys
+// fail the load rather than one silently winning.
+func buildNKeyLookup(entries map[string]*NKeyEntry) (map[string]UserProfile, error) {
+	lookup := make(map[string]UserProfile, len(entries))
+	owners := make(map[string]string, len(entries))
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		entry := entries[name]
+		if entry == nil {
+			return nil, fmt.Errorf("NKey entry '%s' is empty", name)
+		}
+		publicKey := os.ExpandEnv(entry.PublicKey)
+		account := os.ExpandEnv(entry.Account)
+		if publicKey == "" || account == "" {
+			return nil, fmt.Errorf("NKey entry '%s' must set public_key and account", name)
+		}
+		if owner, ok := owners[publicKey]; ok {
+			return nil, fmt.Errorf("NKey entries '%s' and '%s' match the same public_key", owner, name)
+		}
+		owners[publicKey] = name
+		lookup[publicKey] = UserProfile{
+			Name:        name,
+			Account:     account,
+			Permissions: entry.Permissions,
+		}
+	}
+	return lookup, nil
+}
+
+func buildNoAuthProfile(entry *NoAuthEntry) (*UserProfile, error) {
+	if entry == nil {
+		return nil, nil
+	}
+	account := os.ExpandEnv(entry.Account)
+	if account == "" {
+		return nil, fmt.Errorf("noauth entry must set account")
+	}
+	return &UserProfile{
+		Name:        "anonymous",
+		Account:     account,
+		Permissions: entry.Permissions,
+	}, nil
 }
 
 // buildSVIDLookup indexes SVID entries by the identity they match. Two entries
@@ -300,27 +442,29 @@ func buildSVIDLookup(entries map[string]*SVIDEntry) (map[SVIDKey]UserProfile, er
 
 // HasOAuth2Entries reports whether the loaded permissions define any OAuth2 clients.
 func (pm *PermissionsManager) HasOAuth2Entries() bool {
-	lookup := pm.oauth2Lookup.Load()
-	return lookup != nil && len(*lookup) > 0
+	snap := pm.snapshot.Load()
+	return snap != nil && len(snap.oauth2) > 0
 }
 
 // GetOAuth2Profile returns the user profile and required scope for OAuth2 claims (subject and azp)
 func (pm *PermissionsManager) GetOAuth2Profile(subject, azp string) (UserProfile, string, bool) {
-	lookup := pm.oauth2Lookup.Load()
+	snap := pm.snapshot.Load()
+	if snap == nil {
+		return UserProfile{}, "", false
+	}
 
 	// Try exact match first (both subject and azp)
-	oauth2Lookup := (*lookup)
-	if entry, ok := oauth2Lookup[oauth2Key{Subject: subject, Azp: azp}]; ok {
+	if entry, ok := snap.oauth2[oauth2Key{Subject: subject, Azp: azp}]; ok {
 		return entry.UserProfile, entry.requiredScope, true
 	}
 
 	// Try subject-only match
-	if entry, ok := oauth2Lookup[oauth2Key{Subject: subject}]; ok {
+	if entry, ok := snap.oauth2[oauth2Key{Subject: subject}]; ok {
 		return entry.UserProfile, entry.requiredScope, true
 	}
 
 	// Try azp-only match
-	if entry, ok := oauth2Lookup[oauth2Key{Azp: azp}]; ok {
+	if entry, ok := snap.oauth2[oauth2Key{Azp: azp}]; ok {
 		return entry.UserProfile, entry.requiredScope, true
 	}
 
@@ -329,41 +473,47 @@ func (pm *PermissionsManager) GetOAuth2Profile(subject, azp string) (UserProfile
 
 // GetMTLSProfile returns the user profile for an mTLS identity
 func (pm *PermissionsManager) GetMTLSProfile(identity string) (UserProfile, bool) {
-	lookup := pm.mtlsLookup.Load()
-	profile, ok := (*lookup)[identity]
+	snap := pm.snapshot.Load()
+	if snap == nil {
+		return UserProfile{}, false
+	}
+	profile, ok := snap.mtls[identity]
 	return profile, ok
 }
 
 // GetNKeyProfile returns the user profile for an NKey public key
 func (pm *PermissionsManager) GetNKeyProfile(publicKey string) (UserProfile, bool) {
-	lookup := pm.nkeyLookup.Load()
-	profile, ok := (*lookup)[publicKey]
+	snap := pm.snapshot.Load()
+	if snap == nil {
+		return UserProfile{}, false
+	}
+	profile, ok := snap.nkey[publicKey]
 	return profile, ok
 }
 
 // HasSVIDEntries reports whether the loaded permissions define any SVID entries.
 func (pm *PermissionsManager) HasSVIDEntries() bool {
-	lookup := pm.svidLookup.Load()
-	return lookup != nil && len(*lookup) > 0
+	snap := pm.snapshot.Load()
+	return snap != nil && len(snap.svid) > 0
 }
 
 // GetSVIDProfile returns the user profile for a DSX workload identity
 func (pm *PermissionsManager) GetSVIDProfile(key SVIDKey) (UserProfile, bool) {
-	lookup := pm.svidLookup.Load()
-	if lookup == nil {
+	snap := pm.snapshot.Load()
+	if snap == nil {
 		return UserProfile{}, false
 	}
-	profile, ok := (*lookup)[key]
+	profile, ok := snap.svid[key]
 	return profile, ok
 }
 
 // GetNoAuthProfile returns the no-auth user profile if configured
 func (pm *PermissionsManager) GetNoAuthProfile() (UserProfile, bool) {
-	profile := pm.noauthProfile.Load()
-	if profile == nil {
+	snap := pm.snapshot.Load()
+	if snap == nil || snap.noauth == nil {
 		return UserProfile{}, false
 	}
-	return *profile, true
+	return *snap.noauth, true
 }
 
 // Close stops watching the permissions file
